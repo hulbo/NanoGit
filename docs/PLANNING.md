@@ -226,6 +226,7 @@ AI(Claude Code 등)가 대신 하는 git 작업을 **한눈에 지켜보는 가�
 | 새로고침 | `F5`, `Ctrl+R` |
 | 파일 찾기 (이력 조회로 열기, `*`·`?` 와일드카드, 이름 다음에 경로) | `Ctrl+Shift+R` (이클립스 Open Resource), `Ctrl+P` |
 | 내용으로 찾기 (git grep → 파일 이력에서 그 줄) | `Ctrl+H` (IntelliJ Find in Files) |
+| 파일 내용·diff 안에서 찾기 (보이는 줄만 그리므로 웹뷰의 찾기 대신 모든 줄에서) | `Ctrl+F`, 다음·이전 `F3`·`Shift+F3` |
 | 파일 상태 / 히스토리 / 활동 / Push 대기 | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` / `Ctrl+4` |
 | 다음·이전 저장소 탭 | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
 | 커밋 검색 | `Ctrl+F` |

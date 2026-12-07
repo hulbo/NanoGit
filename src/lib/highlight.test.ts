@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseDiff } from './diff'
-import { highlightDiff, highlightLines, languageOf, withMark, type Tok } from './highlight'
+import { highlightDiff, highlightLines, languageOf, paint, withMark, type Tok } from './highlight'
 
 const text = (toks: Tok[]) => toks.map((t) => t.t).join('')
 const classOfWord = (toks: Tok[], word: string) => toks.find((t) => t.t.includes(word))?.c
@@ -105,5 +105,39 @@ describe('바뀐 부분 표시', () => {
     expect(out.filter((p) => p.m).map((p) => p.t)).toEqual(['rt', ': ', '80'])
     expect(out.find((p) => p.t === 'rt')!.c).toBe('hl-k')
     expect(withMark(toks, undefined)).toBe(toks)
+  })
+})
+
+describe('그릴 조각 (찾은 곳)', () => {
+  const toks: Tok[] = [
+    { t: 'const ', c: 'hl-k' },
+    { t: 'aplyInfo', c: '' },
+    { t: ' = 1', c: 'hl-n' },
+  ]
+  it('찾은 곳을 조각 경계에 맞춰 자르고 지금 결과를 따로 표시한다', () => {
+    const out = paint('const aplyInfo = 1', toks, undefined, [
+      { start: 4, end: 10, cur: false },
+      { start: 15, end: 16, cur: true },
+    ])
+    expect(out.map((p) => p.t).join('')).toBe('const aplyInfo = 1')
+    expect(out.filter((p) => p.f).map((p) => [p.t, p.c, p.f])).toEqual([
+      ['t ', 'hl-k', 1],
+      ['aply', '', 1],
+      ['=', 'hl-n', 2],
+    ])
+  })
+  it('바뀐 부분과 겹쳐도 둘 다 남긴다', () => {
+    const out = paint('abcdef', null, [1, 4], [{ start: 3, end: 5, cur: false }])
+    expect(out.map((p) => [p.t, !!p.m, p.f])).toEqual([
+      ['a', false, 0],
+      ['bc', true, 0],
+      ['d', true, 1],
+      ['e', false, 1],
+      ['f', false, 0],
+    ])
+  })
+  it('강조 조각이 글자와 맞지 않으면 강조 없이 글자를 그대로', () => {
+    expect(paint('abc', [{ t: 'ab', c: 'hl-k' }]).map((p) => [p.t, p.c])).toEqual([['abc', '']])
+    expect(paint('', [])).toEqual([])
   })
 })

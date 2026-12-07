@@ -12,10 +12,14 @@
 </script>
 
 <script lang="ts">
-  // 파일 내용 보기 (줄 번호, 구문 강조, 선택적 blame 칸). 줄 번호를 끌어 범위를 고르면 onrange
+  // 파일 내용 보기 (줄 번호, 구문 강조, 선택적 blame 칸). 줄 번호를 끌어 범위를 고르면 onrange.
+  // 보이는 줄만 그리므로 Ctrl+F는 웹뷰의 찾기 대신 찾기 줄(FindBar)이 모든 줄에서 찾는다
+  import { tick } from 'svelte'
+  import { Finder, revealCurrent } from '../find.svelte'
   import { shortDate, short } from '../format'
   import { highlightLines, languageOf } from '../highlight'
   import CodeText from './CodeText.svelte'
+  import FindBar from './FindBar.svelte'
 
   let {
     lines,
@@ -69,6 +73,26 @@
     if (!n || !box || !lines.length) return
     box.scrollTop = Math.max(0, (n - 1) * ROW - box.clientHeight / 3)
   })
+  let root: HTMLDivElement | undefined = $state()
+  const finder = new Finder({
+    el: () => root,
+    rows: () => lines.length,
+    sides: () => 1,
+    text: (r) => lines[r],
+    top: () => Math.floor(scrollTop / ROW),
+    reveal: (h) => void reveal(h.row),
+  })
+  async function reveal(row: number) {
+    if (!box) return
+    const y = row * ROW
+    if (y < box.scrollTop || y + ROW > box.scrollTop + box.clientHeight) {
+      box.scrollTop = Math.max(0, y - box.clientHeight / 3)
+      scrollTop = box.scrollTop
+    }
+    await tick()
+    if (box) revealCurrent(box)
+  }
+
   /** 아직 커밋하지 않은 줄 (blame이 0000…으로 알려 준다) */
   const uncommitted = (sha: string) => /^0+$/.test(sha)
   const inRange = (n: number) => !!range && n >= range[0] && n <= range[1]
@@ -76,6 +100,9 @@
 
 <svelte:window onpointerup={up} />
 
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="cv" bind:this={root} onpointerdown={finder.touch} onpointerenter={finder.touch} onfocusin={finder.touch}>
+{#if finder.open}<FindBar {finder} />{/if}
 <div class="code" bind:this={box} bind:clientHeight={height} onscroll={(e) => (scrollTop = (e.currentTarget as HTMLDivElement).scrollTop)}>
   <div class="rows" style="height:{lines.length * ROW}px">
     <div style="transform:translateY({start * ROW}px)">
@@ -91,16 +118,24 @@
           {/if}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <span class="no" style="width:{noWidth}px" onpointerdown={(e) => down(e, n)} onpointerenter={() => over(n)}>{n}</span>
-          <span class="tx"><CodeText {text} toks={toks?.[n - 1]} /></span>
+          <span class="tx"><CodeText {text} toks={toks?.[n - 1]} find={finder.on(n - 1)} /></span>
         </div>
       {/each}
     </div>
   </div>
 </div>
+</div>
 
 <style>
-  .code {
+  .cv {
+    display: flex;
+    flex-direction: column;
     height: 100%;
+    min-height: 0;
+  }
+  .code {
+    flex: 1;
+    min-height: 0;
     overflow: auto;
     font-family: var(--font-mono);
     font-size: var(--code-size);
@@ -116,6 +151,15 @@
     line-height: 19px;
     white-space: pre;
     tab-size: 4;
+  }
+  .code :global(mark.fm) {
+    border-radius: 2px;
+    background: var(--find-hit);
+    color: inherit;
+  }
+  .code :global(mark.fm.cur) {
+    background: var(--find-cur);
+    color: var(--find-cur-fg);
   }
   .row.in {
     background: color-mix(in srgb, var(--accent) 18%, transparent);

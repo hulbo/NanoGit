@@ -10,13 +10,15 @@
 </script>
 
 <script lang="ts">
-  // diff 보기 (통합 / 나란히). 화면에 보이는 줄만 그린다.
-  import type { Snippet } from 'svelte'
-  import { diffStats, parseDiff, splitRows, unifiedRows } from '../diff'
+  // diff 보기 (통합 / 나란히). 화면에 보이는 줄만 그리므로 Ctrl+F는 찾기 줄(FindBar)이 모든 줄에서 찾는다
+  import { tick, untrack, type Snippet } from 'svelte'
+  import { diffStats, parseDiff, splitRows, unifiedRows, type LineKind } from '../diff'
+  import { Finder, revealCurrent } from '../find.svelte'
   import { highlightDiff } from '../highlight'
   import { app } from '../state.svelte'
   import type { TextBlob } from '../types'
   import CodeText from './CodeText.svelte'
+  import FindBar from './FindBar.svelte'
   import Icon from './Icon.svelte'
 
   let {
@@ -70,6 +72,37 @@
     scrollTop = 0
   })
 
+  // 찾기: 코드 줄(문맥·추가·삭제)만. 나란히 보기는 왼쪽·오른쪽을 따로 찾는다
+  const code = (k: LineKind | 'file' | undefined) => k === 'ctx' || k === 'add' || k === 'del'
+  let root: HTMLDivElement | undefined = $state()
+  const finder = new Finder({
+    el: () => root,
+    rows: () => count,
+    sides: () => (mode === 'split' ? 2 : 1),
+    text: (i, side) => {
+      if (mode === 'unified') return code(uRows[i]?.kind) ? uRows[i].text : null
+      const c = side ? sRows[i]?.right : sRows[i]?.left
+      return c && code(c.kind) ? c.text : null
+    },
+    top: () => Math.floor(scrollTop / ROW),
+    reveal: (h) => void reveal(h.row),
+  })
+  $effect(() => {
+    // 통합 ↔ 나란히: 줄 번호가 달라지므로 보이는 곳부터 다시 찾는다
+    void mode
+    untrack(() => finder.restart())
+  })
+  async function reveal(row: number) {
+    if (!scroller) return
+    const y = row * ROW
+    if (y < scroller.scrollTop || y + ROW > scroller.scrollTop + scroller.clientHeight) {
+      scroller.scrollTop = Math.max(0, y - scroller.clientHeight / 3)
+      scrollTop = scroller.scrollTop
+    }
+    await tick()
+    if (scroller) revealCurrent(scroller)
+  }
+
   function setMode(m: 'unified' | 'split') {
     app.settings.diffMode = m
     void app.persist()
@@ -87,7 +120,8 @@
   {/each}
 {/snippet}
 
-<div class="diff">
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="diff" bind:this={root} onpointerdown={finder.touch} onpointerenter={finder.touch} onfocusin={finder.touch}>
   <div class="pane-head">
     <span class="title mono" title={title}>{title}</span>
     {#if blob && !blob.binary && files.length}
@@ -102,6 +136,7 @@
       <button class:on={mode === 'split'} onclick={() => setMode('split')}>나란히</button>
     </div>
   </div>
+  {#if finder.open}<FindBar {finder} />{/if}
   <div
     class="body"
     bind:this={scroller}
@@ -129,7 +164,7 @@
                 <div class="row hunk"><span class="no"></span><span class="no"></span><span class="tx">{r.text}</span>{@render hunkButtons(r.text)}</div>
               {:else}
                 <div class="row {r.kind}">
-                  <span class="no">{r.old ?? ''}</span><span class="no">{r.new ?? ''}</span><span class="sign">{r.kind === 'add' ? '+' : r.kind === 'del' ? '-' : ''}</span><span class="tx"><CodeText text={r.text} toks={r.toks} mark={r.mark} /></span>
+                  <span class="no">{r.old ?? ''}</span><span class="no">{r.new ?? ''}</span><span class="sign">{r.kind === 'add' ? '+' : r.kind === 'del' ? '-' : ''}</span><span class="tx"><CodeText text={r.text} toks={r.toks} mark={r.mark} find={finder.on(start + i)} /></span>
                 </div>
               {/if}
             {/each}
@@ -139,8 +174,8 @@
                 <div class="row hunk"><span class="tx">{r.hunk}</span>{@render hunkButtons(r.hunk)}</div>
               {:else}
                 <div class="row pair">
-                  <div class="half {r.left?.kind ?? 'none'}"><span class="no">{r.left?.no ?? ''}</span><span class="tx">{#if r.left}<CodeText text={r.left.text} toks={r.left.toks} mark={r.left.mark} />{/if}</span></div>
-                  <div class="half {r.right?.kind ?? 'none'}"><span class="no">{r.right?.no ?? ''}</span><span class="tx">{#if r.right}<CodeText text={r.right.text} toks={r.right.toks} mark={r.right.mark} />{/if}</span></div>
+                  <div class="half {r.left?.kind ?? 'none'}"><span class="no">{r.left?.no ?? ''}</span><span class="tx">{#if r.left}<CodeText text={r.left.text} toks={r.left.toks} mark={r.left.mark} find={finder.on(start + i, 0)} />{/if}</span></div>
+                  <div class="half {r.right?.kind ?? 'none'}"><span class="no">{r.right?.no ?? ''}</span><span class="tx">{#if r.right}<CodeText text={r.right.text} toks={r.right.toks} mark={r.right.mark} find={finder.on(start + i, 1)} />{/if}</span></div>
                 </div>
               {/if}
             {/each}
@@ -228,6 +263,15 @@
   .del :global(mark) {
     background: var(--diff-del-mark);
     color: inherit;
+  }
+  .body :global(mark.fm) {
+    border-radius: 2px;
+    background: var(--find-hit);
+    color: inherit;
+  }
+  .body :global(mark.fm.cur) {
+    background: var(--find-cur);
+    color: var(--find-cur-fg);
   }
   .nonl .tx {
     color: var(--muted);

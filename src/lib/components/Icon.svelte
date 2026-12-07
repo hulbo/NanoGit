@@ -4,6 +4,7 @@
     | 'folder'
     | 'chevron-right'
     | 'chevron-down'
+    | 'chevron-up'
     | 'copy'
     | 'gear'
     | 'search'
@@ -68,6 +69,8 @@
     <path d="M6 4l4 4-4 4" />
   {:else if name === 'chevron-down'}
     <path d="M4 6l4 4 4-4" />
+  {:else if name === 'chevron-up'}
+    <path d="M4 10l4-4 4 4" />
   {:else if name === 'copy'}
     <rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1" />
     <path d="M3 10.5V4c0-.6.4-1 1-1h6.5" />

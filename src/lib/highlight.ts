@@ -1,6 +1,7 @@
 // 구문 강조: 파일 종류에 맞게 줄마다 색 조각(Tok)으로 나눈다.
 // highlight.js의 결과(HTML)를 줄 단위 조각으로 풀어, 화면에 보이는 줄만 그리는 보기에서 쓴다
 import hljs from 'highlight.js/lib/core'
+import type { FindRange } from './find'
 import bash from 'highlight.js/lib/languages/bash'
 import c from 'highlight.js/lib/languages/c'
 import cpp from 'highlight.js/lib/languages/cpp'
@@ -306,6 +307,41 @@ export function highlightDiff(files: DiffFile[]) {
       news.forEach((l, i) => b && (l.toks = b[i]))
     }
   }
+}
+
+/** 그릴 조각: 구문 강조 색(c), 바뀐 부분(m), 찾은 곳(f: 1 = 결과, 2 = 지금 결과) */
+export interface Piece extends Tok {
+  m?: boolean
+  f?: 0 | 1 | 2
+}
+
+/** 한 줄을 그릴 조각으로 자른다. 강조 조각이 글자와 맞지 않으면 강조 없이 */
+export function paint(text: string, toks: Tok[] | null | undefined, mark?: [number, number], finds?: FindRange[]): Piece[] {
+  const base = toks && toks.reduce((n, tk) => n + tk.t.length, 0) === text.length ? toks : [{ t: text, c: '' }]
+  const cuts = new Set<number>()
+  if (mark) {
+    cuts.add(mark[0])
+    cuts.add(mark[1])
+  }
+  for (const f of finds ?? []) {
+    cuts.add(f.start)
+    cuts.add(f.end)
+  }
+  const bounds = [...cuts].sort((a, b) => a - b)
+  const out: Piece[] = []
+  let pos = 0
+  for (const tk of base) {
+    const end = pos + tk.t.length
+    let s = pos
+    for (const b of [...bounds.filter((b) => b > pos && b < end), end]) {
+      if (b <= s) continue
+      const f = finds?.find((r) => s >= r.start && s < r.end)
+      out.push({ t: tk.t.slice(s - pos, b - pos), c: tk.c, m: !!mark && s >= mark[0] && s < mark[1], f: f ? (f.cur ? 2 : 1) : 0 })
+      s = b
+    }
+    pos = end
+  }
+  return out
 }
 
 /** 조각에 바뀐 부분 [시작, 끝) 표시를 입힌다 (m = 표시 안) */

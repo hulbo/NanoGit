@@ -62,13 +62,15 @@ src/                         화면 (Svelte 5 + TypeScript)
   lib/overview.ts            저장소 요약 화면: 마지막 변화, 최근 바뀐 파일, 경고 수, 전체 활동 합치기
   lib/fuzzy.ts               파일 찾기: 퍼지 검색, *·? 와일드카드(like) 검색 (이름 다음에 경로)
   lib/grep.ts                내용으로 찾기: 맞은 곳 칠하기, 파일 마스크
+  lib/find.ts                파일 내용·diff 안에서 찾기(Ctrl+F): 모든 줄에서 맞은 곳 (보기는 보이는 줄만 그린다)
+  lib/find.svelte.ts         찾기 상태(Finder)와 Ctrl+F·F3를 받을 보기 고르기
   lib/format.ts              시간·경로 표시
   lib/menus.ts               파일·커밋·브랜치·태그·stash 우클릭 메뉴
   lib/actions.ts             직접 조작 흐름 (확인·입력 대화상자 → 조작 → 알림)
   lib/dialog.ts              조작 대화상자(OpDialog)의 입력 칸 모양
   lib/components/            RepoTabs, Toolbar, Sidebar, HistoryView, StatusView, ActivityView,
                              OutgoingView, FileHistoryView, FilesView, DiffView, CodeView, CodeText, OpDialog,
-                             QuickOpen(Ctrl+Shift+R), FindInFiles(Ctrl+H), ...
+                             QuickOpen(Ctrl+Shift+R), FindInFiles(Ctrl+H), FindBar(Ctrl+F), ...
 src-tauri/src/               백엔드 (Rust, Tauri 2)
   lib.rs                     앱 시작, 명령 등록
   commands.rs                IPC 명령 (모두 별도 스레드에서 git 실행)

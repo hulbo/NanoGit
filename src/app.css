@@ -36,6 +36,9 @@
   --diff-hunk-bg: rgb(53 116 240 / 0.12);
   --diff-hunk-fg: #8fb2f5;
   --diff-gutter: #6a6e75;
+  --find-hit: rgb(226 165 58 / 0.32);
+  --find-cur: #f0a830;
+  --find-cur-fg: #1e1f22;
 
   /* 구문 강조 (IntelliJ 계열) */
   --hl-keyword: #cf8e6d;
@@ -107,6 +110,9 @@
   --diff-hunk-bg: #edf3ff;
   --diff-hunk-fg: #2a62d4;
   --diff-gutter: #9a9da6;
+  --find-hit: rgb(255 196 0 / 0.38);
+  --find-cur: #f5a623;
+  --find-cur-fg: #000;
 
   --hl-keyword: #0033b3;
   --hl-string: #067d17;

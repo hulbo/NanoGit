@@ -18,6 +18,7 @@
   import Toolbar from './lib/components/Toolbar.svelte'
   import VersionBadge from './lib/components/VersionBadge.svelte'
   import Welcome from './lib/components/Welcome.svelte'
+  import { findKey } from './lib/find.svelte'
   import { app, OVERVIEW, type View } from './lib/state.svelte'
   import { traySummary } from './lib/tray'
 
@@ -43,6 +44,8 @@
   })
 
   function onkey(e: KeyboardEvent) {
+    // Ctrl+F·F3: 코드·diff 보기 안에서 찾기 (보이는 줄만 그리므로 웹뷰의 찾기로는 못 찾는다)
+    if (findKey(e)) return
     const r = app.active
     // F5·Ctrl+R: 새로고침 (웹뷰가 화면 전체를 다시 읽지 않게 막는다)
     if (e.key === 'F5' || (e.ctrlKey && !e.shiftKey && !e.altKey && e.code === 'KeyR')) {

@@ -67,6 +67,7 @@ NanoGit은 그 확인을 위한 앱입니다. 화면은 소스트리(SourceTree)
 | 새로고침 | `F5` (`Ctrl+R`) |
 | 파일 찾기 → 이력 조회 (`*`, `?` like 검색, 경로 포함) | `Ctrl+Shift+R` (이클립스와 같음), `Ctrl+P` · Shift+Enter는 Blame |
 | 내용으로 찾기 → 이력에서 그 줄 (대소문자 `Alt+C`, 단어 `Alt+W`, 정규식 `Alt+X`) | `Ctrl+H` (IntelliJ Find in Files) |
+| 파일 내용·diff 안에서 찾기 (모든 줄에서. 다음 `Enter`·`F3`, 이전 `Shift+Enter`·`Shift+F3`) | `Ctrl+F` |
 | 저장소 요약 | `Ctrl+0` |
 | 파일 상태 / 히스토리 / 활동 / Push 대기 / 파일 탐색 | `Ctrl+1` ~ `Ctrl+5` |
 | 다음·이전 저장소 탭, 탭 닫기 | `Ctrl+Tab` / `Ctrl+Shift+Tab`, `Ctrl+W` |

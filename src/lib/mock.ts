@@ -147,6 +147,11 @@ function filesOf(n: Node): FileChange[] {
 function fakeDiff(path: string, seed: number, untracked = false): string {
   if (untracked) return `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,4 @@\n+# 메모\n+\n+- 세션 만료 시간 확인\n+- 로그인 실패 횟수 제한\n`
   const base = 10 + (seed % 30)
+  if (path.endsWith('List.svelte')) {
+    // 긴 diff: 화면에 그리지 않은 줄까지 찾는지(Ctrl+F) 확인용
+    const lines = sampleLines(path)
+    return [`diff --git a/${path} b/${path}`, `--- a/${path}`, `+++ b/${path}`, `@@ -1,${lines.length - 1} +1,${lines.length} @@`, ...lines.slice(0, -3).map((l) => ` ${l}`), `+    // 페이지를 하나 더 읽는다`, ...lines.slice(-3).map((l) => ` ${l}`), ``].join('\n')
+  }
   if (path.endsWith('Mapper.xml'))
     return [
       `diff --git a/${path} b/${path}`,
@@ -196,6 +201,13 @@ const blob = (text: string): TextBlob => ({ text, binary: false, truncated: fals
 
 /** 파일 종류에 맞는 예시 내용 (구문 강조 미리보기용) */
 const sampleLines = (path: string): string[] => {
+  if (path.endsWith('List.svelte')) {
+    // 긴 파일: 화면에 그리지 않은 줄까지 찾는지(Ctrl+F) 확인용. loadMoreRows는 맨 아래에만 있다
+    const out = ['<script lang="ts">', `  // ${path}`, `  let { items, page, fetchPage } = $props()`]
+    for (let i = 1; out.length < 3100; i++) out.push(`  const row${i} = items[${i}] ?? null`)
+    out.push(`  export function loadMoreRows() {`, `    return fetchPage(page + 1)`, `  }`, `</script>`)
+    return out
+  }
   if (path.endsWith('.yml'))
     return [`# ${path}`, `spring:`, `  datasource:`, `    url: jdbc:postgresql://db.example.com:5432/sample`, `    username: sample_app`, `    hikari:`, `      maximum-pool-size: 40`, `  jpa:`, `    open-in-view: false`, ``, `server:`, `  port: 8080`, `  servlet:`, `    session:`, `      cookie:`, `        secure: true`, `        http-only: true`, ``, `logging:`, `  level:`, `    root: warn`, `    com.example.sample: debug`]
   if (path.endsWith('Mapper.xml'))
