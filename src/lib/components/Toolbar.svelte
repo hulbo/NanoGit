@@ -33,13 +33,16 @@
   ]
 
   const write = $derived(app.canWrite)
-  const compact = $derived(width < (write ? 1240 : 880))
+  const compact = $derived(width < (write ? 1300 : 940))
   const busy = $derived(!!repo.busy)
   const staged = $derived(repo.status?.staged.length ?? 0)
   const behind = $derived(repo.status?.behind ?? 0)
 </script>
 
 <div class="bar" class:compact bind:clientWidth={width}>
+  <button class="tool" class:on={repo.view === 'files'} title="탐색 (Ctrl+5): 파일 트리와 편집기 · 파일을 열어 보고 바로 고칩니다" onclick={() => repo.setView('files')}>
+    <span class="ic"><Icon name="explore" size={20} />{#if repo.editors.dirtyCount}<span class="num warn" title="저장하지 않은 파일">{repo.editors.dirtyCount}</span>{/if}</span><span class="lb">탐색</span>
+  </button>
   {#if write}
     <button class="tool" title="커밋 (파일 상태의 커밋 입력란으로)" onclick={commit}>
       <span class="ic"><Icon name="commit" size={20} />{#if staged}<span class="num ok">{staged}</span>{/if}</span><span class="lb">커밋</span>
@@ -78,10 +81,10 @@
     </button>
   {/each}
   <span class="sep"></span>
-  <button class="tool" title="파일을 찾아 이력 조회 (Ctrl+Shift+R, Ctrl+P) · *, ?로 like 검색" onclick={() => (app.quickOpen = true)}>
+  <button class="tool" title="파일 찾기 (Ctrl+Shift+R, Ctrl+P) · 탐색 화면이면 편집기에서, 아니면 이력 조회로 엽니다 · *, ?로 like 검색" onclick={() => (app.quickOpen = true)}>
     <span class="ic"><Icon name="search" size={20} /></span><span class="lb">파일 찾기</span>
   </button>
-  <button class="tool" title="파일 내용에서 찾기 (Ctrl+H) · 결과를 고르면 그 파일의 이력에서 그 줄을 봅니다" onclick={() => (app.findInFiles = true)}>
+  <button class="tool" title="파일 내용에서 찾기 (Ctrl+H) · 결과를 고르면 탐색 화면이면 편집기에서, 아니면 그 파일의 이력에서 그 줄을 봅니다" onclick={() => (app.findInFiles = true)}>
     <span class="ic"><Icon name="lines" size={20} /></span><span class="lb">내용 찾기</span>
   </button>
   <span class="grow"></span>

@@ -24,6 +24,7 @@ import type {
   UpdateInfo,
   GrepQuery,
   GrepResult,
+  EditFile,
 } from './types'
 import type { TraySummary } from './tray'
 
@@ -55,7 +56,10 @@ export interface Backend {
   blame(root: string, path: string, rev?: string | null): Promise<Blame>
   fileContent(root: string, path: string, rev?: string | null): Promise<TextBlob>
   lineHistory(root: string, path: string, start: number, end: number, rev?: string | null): Promise<LineHistoryEntry[]>
+  /** 파일 목록 (작업 트리면 추적 중 + 무시하지 않은 새 파일) */
   files(root: string, rev?: string | null): Promise<string[]>
+  /** 탐색의 편집기로 열 작업 트리 파일 (저장은 op의 saveFile) */
+  editRead(root: string, path: string): Promise<EditFile>
   /** 내용으로 찾기 (작업 트리, git grep) */
   contentSearch(root: string, query: GrepQuery): Promise<GrepResult>
   fetch(root: string): Promise<string>
@@ -128,6 +132,7 @@ async function createTauriBackend(): Promise<Backend> {
     fileContent: (root, path, rev) => call('file_content', { root, path, rev: rev ?? null }),
     lineHistory: (root, path, start, end, rev) => call('line_history', { root, path, start, end, rev: rev ?? null }),
     files: (root, rev) => call('files_list', { root, rev: rev ?? null }),
+    editRead: (root, path) => call('file_edit_read', { root, path }),
     contentSearch: (root, query) => call('content_search', { root, query }),
     fetch: (root) => call('fetch', { root }),
     op: (root, op) => call('git_op', { root, op }),

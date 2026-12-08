@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::model::*;
 use super::parse::*;
-use super::{Git, NETWORK, QUICK, SLOW, check_path, check_rev, decode, display};
+use super::{Git, NETWORK, QUICK, SLOW, check_path, check_rev, check_work_path, content_version, decode, display};
 
 /// 화면에 담을 작업 트리 파일 수 한도
 const MAX_STATUS: usize = 5000;
@@ -403,13 +403,24 @@ impl Git {
         Ok(parse_line_log(&decode(&out.stdout).0))
     }
 
-    /// 추적 중인 파일 목록 (`rev`가 있으면 그 커밋의 파일)
+    /// 파일 목록: 작업 트리면 추적 중 + 무시하지 않은 새 파일 (`rev`가 있으면 그 커밋의 파일)
     pub fn files(&self, rev: Option<&str>) -> Result<Vec<String>, String> {
         let out = match rev {
             Some(r) => self.run(&["ls-tree", "-r", "-z", "--name-only", check_rev(r)?], SLOW)?,
-            None => self.run(&["ls-files", "-z"], SLOW)?,
+            None => self.run(&["ls-files", "-z", "--cached", "--others", "--exclude-standard"], SLOW)?,
         };
-        Ok(out.split('\0').filter(|p| !p.is_empty()).map(String::from).collect())
+        let mut v: Vec<String> = out.split('\0').filter(|p| !p.is_empty()).map(String::from).collect();
+        // 충돌 중인 파일은 단계마다 한 번씩 나온다
+        v.sort();
+        v.dedup();
+        Ok(v)
+    }
+
+    /// 탐색의 편집기로 열 작업 트리 파일
+    pub fn read_for_edit(&self, path: &str) -> Result<EditFile, String> {
+        let path = check_work_path(path)?;
+        let bytes = std::fs::read(self.root().join(path)).map_err(|e| format!("파일을 읽지 못했습니다: {path} ({e})"))?;
+        Ok(edit_file(&bytes))
     }
 
     /// 내용으로 찾기 (Ctrl+H): 작업 트리의 파일(추적 중 + 무시하지 않은 새 파일, 이진 파일 제외)에서 git grep.
@@ -589,6 +600,24 @@ fn to_blob(bytes: &[u8], truncated: bool) -> TextBlob {
     TextBlob { text, binary: false, truncated: truncated || cut, encoding: enc.into(), size }
 }
 
+/// 편집기로 열 바이트 → 글자 (BOM·CRLF를 떼고 기억해 둔다)
+pub(crate) fn edit_file(bytes: &[u8]) -> EditFile {
+    let version = content_version(bytes);
+    let size = bytes.len() as u64;
+    if bytes[..bytes.len().min(8000)].contains(&0) {
+        return EditFile { text: String::new(), binary: true, too_large: false, encoding: "binary".into(), bom: false, crlf: false, version, size };
+    }
+    let bom = bytes.starts_with(&[0xEF, 0xBB, 0xBF]);
+    let body = if bom { &bytes[3..] } else { bytes };
+    let too_large = body.len() > MAX_TEXT;
+    let (text, enc) = if too_large { (String::from_utf8_lossy(&body[..MAX_TEXT]).into_owned(), "utf-8") } else { decode(body) };
+    let lf = text.matches('\n').count();
+    let crlf_n = text.matches("\r\n").count();
+    let crlf = crlf_n > 0 && crlf_n * 2 >= lf;
+    let text = if crlf_n > 0 { text.replace("\r\n", "\n") } else { text };
+    EditFile { text, binary: false, too_large, encoding: enc.into(), bom, crlf, version, size }
+}
+
 fn mtime_ms(p: &Path) -> Option<i64> {
     let m = std::fs::metadata(p).ok()?.modified().ok()?;
     let d = m.duration_since(std::time::UNIX_EPOCH).ok()?;
@@ -756,6 +785,7 @@ pub(crate) mod tests {
         // 작업 트리 상태: 수정·추적 안 함·스테이지
         std::fs::write(work.join("login.ts"), "changed\n").unwrap();
         std::fs::write(work.join("새 파일.txt"), "new\n").unwrap();
+        assert!(git.files(None).unwrap().contains(&"새 파일.txt".to_string()), "파일 목록에 추적 안 하는 새 파일도");
         std::fs::write(work.join("메모.txt"), "스테이지\n").unwrap();
         sh(&work, &["add", "메모.txt"]);
         let s = git.status().unwrap();

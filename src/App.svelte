@@ -1,11 +1,11 @@
 <script lang="ts">
   import ActivityView from './lib/components/ActivityView.svelte'
   import ContextMenu from './lib/components/ContextMenu.svelte'
+  import ExploreView from './lib/components/ExploreView.svelte'
   import FileHistoryView from './lib/components/FileHistoryView.svelte'
-  import FilesView from './lib/components/FilesView.svelte'
-  import FindInFiles from './lib/components/FindInFiles.svelte'
+    import FindInFiles from './lib/components/FindInFiles.svelte'
   import HistoryView from './lib/components/HistoryView.svelte'
-  import Icon from './lib/components/Icon.svelte'
+import Icon from './lib/components/Icon.svelte'
   import OpDialog from './lib/components/OpDialog.svelte'
   import OutgoingView from './lib/components/OutgoingView.svelte'
   import OverviewView from './lib/components/OverviewView.svelte'
@@ -44,9 +44,17 @@
   })
 
   function onkey(e: KeyboardEvent) {
+    // 탐색의 편집기가 쓴 키 (Ctrl+F 찾기, Ctrl+R 바꾸기, Ctrl+S 저장 …)는 앱 단축키로 쓰지 않는다
+    if (e.defaultPrevented && (e.target as HTMLElement | null)?.closest?.('.cm-editor')) return
     // Ctrl+F·F3: 코드·diff 보기 안에서 찾기 (보이는 줄만 그리므로 웹뷰의 찾기로는 못 찾는다)
     if (findKey(e)) return
     const r = app.active
+    // Ctrl+S: 탐색에서 지금 파일 저장 (편집기 밖에 초점이 있어도). 웹뷰의 페이지 저장은 막는다
+    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.code === 'KeyS') {
+      e.preventDefault()
+      if (r?.view === 'files') void r.editors.save()
+      return
+    }
     // F5·Ctrl+R: 새로고침 (웹뷰가 화면 전체를 다시 읽지 않게 막는다)
     if (e.key === 'F5' || (e.ctrlKey && !e.shiftKey && !e.altKey && e.code === 'KeyR')) {
       e.preventDefault()
@@ -156,7 +164,7 @@
             {:else if repo.view === 'outgoing'}
               <OutgoingView {repo} />
             {:else if repo.view === 'files'}
-              <FilesView {repo} />
+              <ExploreView {repo} />
             {:else if repo.view === 'fileHistory'}
               <FileHistoryView {repo} />
             {/if}

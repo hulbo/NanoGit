@@ -41,6 +41,10 @@
     | 'merge'
     | 'pull'
     | 'undo'
+    | 'save'
+    | 'locate'
+    | 'collapse'
+    | 'explore'
 </script>
 
 <script lang="ts">
@@ -63,6 +67,20 @@
   {#if title}<title>{title}</title>{/if}
   {#if name === 'plus'}
     <path d="M8 3v10M3 8h10" />
+  {:else if name === 'save'}
+    <path d="M3 3c0-.6.4-1 1-1h7l2 2v9c0 .6-.4 1-1 1H4c-.6 0-1-.4-1-1z" />
+    <path d="M5.5 2v3h4.5V2M5 14V9.5h6V14" />
+  {:else if name === 'locate'}
+    <circle cx="8" cy="8" r="4.5" />
+    <circle cx="8" cy="8" r="1.2" />
+    <path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2" />
+  {:else if name === 'collapse'}
+    <path d="M5 3l3 3 3-3M5 13l3-3 3 3M2.5 8h11" />
+  {:else if name === 'explore'}
+    <path d="M2 3.5c0-.6.4-1 1-1h2.5L7 4h3" />
+    <path d="M2 3.5V12c0 .6.4 1 1 1h3.5" />
+    <circle cx="11" cy="10" r="2.8" />
+    <path d="M13 12l1.8 1.8" />
   {:else if name === 'folder'}
     <path d="M2 4.5c0-.6.4-1 1-1h3l1.5 1.5H13c.6 0 1 .4 1 1V12c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z" />
   {:else if name === 'chevron-right'}

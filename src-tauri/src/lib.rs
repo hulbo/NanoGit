@@ -87,6 +87,7 @@ pub fn run() {
             commands::line_history,
             commands::files_list,
             commands::content_search,
+            commands::file_edit_read,
             commands::fetch,
             commands::git_op,
             commands::watch_set,

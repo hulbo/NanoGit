@@ -2,6 +2,7 @@
 
 import { createBackend, errorMessage, type Backend } from './api'
 import { describe, newSince } from './activity'
+import { Editors } from './editors.svelte'
 import { buildNotices } from './notify'
 import type { TraySummary } from './tray'
 import type { ActivityEntry, AppInfo, Author, Commit, GitOp, UpdateInfo, OutgoingBranch, Refs, RepoChange, Settings, Status } from './types'
@@ -110,11 +111,14 @@ export class Repo {
   private loadedOnce = false
   /** 내가 한 조작이 활동에 남긴 기록은 새 활동으로 알리지 않는다 (이 시각까지) */
   private quietUntil = 0
+  /** 탐색 (트리 + 편집기 탭) */
+  readonly editors: Editors
 
   constructor(root: string, name: string, scope: 'all' | 'current') {
     this.root = root
     this.name = name
     this.scope = scope
+    this.editors = new Editors(this)
   }
 
   get changeCount(): number {
@@ -266,6 +270,7 @@ export class Repo {
     this.indexSeq++
     this.authorsStale = true
     const started = Date.now()
+    this.editors.onWorktree(this.view === 'files')
     try {
       await Promise.all([this.refreshAll(), this.authors ? this.loadAuthors() : null])
     } finally {
@@ -282,6 +287,8 @@ export class Repo {
   async onChange(c: RepoChange) {
     this.pulse = Date.now()
     const tasks: Promise<unknown>[] = [this.refreshStatus()]
+    // 탐색: 파일 목록과 열린 파일을 디스크와 맞춘다 (AI가 고친 파일은 바로 다시 읽는다)
+    if (c.worktree) this.editors.onWorktree(this.view === 'files')
     if (c.git) {
       this.indexSeq++
       this.authorsStale = true
@@ -346,6 +353,12 @@ export class Repo {
   openFileHistory(t: FileHistoryTarget) {
     this.fileHistory = t
     this.setView('fileHistory')
+  }
+
+  /** 탐색에서 파일을 연다 (트리에서 그 파일로, line이 있으면 그 줄로) */
+  openInExplorer(path: string, line?: number) {
+    this.setView('files')
+    void this.editors.open(path, { line })
   }
 
   /** 히스토리에서 커밋으로 이동 */
@@ -596,7 +609,10 @@ class App {
   }
 
   async closeTab(root: string) {
-    const i = this.tabs.findIndex((t) => t.root === root)
+    const tab = this.tabs.find((t) => t.root === root)
+    // 탐색에서 고치고 저장하지 않은 파일이 있으면 묻는다
+    if (!tab || !(await tab.editors.confirmLeave())) return
+    const i = this.tabs.indexOf(tab)
     if (i === -1) return
     this.tabs.splice(i, 1)
     if (this.activeRoot === root) this.activeRoot = this.tabs[Math.min(i, this.tabs.length - 1)]?.root ?? null

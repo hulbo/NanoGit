@@ -140,6 +140,23 @@ export interface DiffOptions {
   context?: number | null
 }
 
+/** 탐색의 편집기로 읽은 작업 트리 파일 (src-tauri의 EditFile) */
+export interface EditFile {
+  /** 줄 끝은 LF(\n)로 바꿔 둔다 */
+  text: string
+  binary: boolean
+  /** 너무 커서 앞부분만 읽었다 (편집하지 않는다) */
+  tooLarge: boolean
+  /** utf-8 또는 cp949 */
+  encoding: string
+  bom: boolean
+  /** 줄 끝이 CRLF */
+  crlf: boolean
+  /** 디스크 내용의 판. 저장할 때 다른 곳(AI 등)에서 바뀌었는지 비교한다 */
+  version: string
+  size: number
+}
+
 export interface TextBlob {
   text: string
   binary: boolean
@@ -280,6 +297,8 @@ export type GitOp =
   | { kind: 'continue' }
   | { kind: 'restoreFile'; path: string; rev: string }
   | { kind: 'ignore'; pattern: string }
+  /** 탐색의 편집기에서 저장. version이 디스크와 다르면 막는다(null = 덮어쓰기). 저장한 내용의 판을 돌려준다 */
+  | { kind: 'saveFile'; path: string; text: string; encoding: string; bom: boolean; crlf: boolean; version: string | null; backup: boolean }
 
 /** 트레이 메뉴에서 고른 동작 (updateNow: 떠 있을 때 "NanoGit 업데이트" 바로가기를 누름) */
 export type TrayAction = { kind: 'openRepo'; root: string } | { kind: 'toggleNotify' } | { kind: 'fetchAll' } | { kind: 'updateNow' }

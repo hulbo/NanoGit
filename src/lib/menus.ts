@@ -36,6 +36,7 @@ export function fileMenu(repo: Repo, f: FileRef): MenuEntry[] {
   const abs = joinPath(repo.root, f.path)
   const items: MenuEntry[] = [
     { label: '이력 조회', icon: 'history', action: () => repo.openFileHistory({ path: f.path, rev: f.rev ?? null, tab: 'diff' }) },
+    { label: '탐색에서 열기 (편집)', icon: 'explore', disabled: f.deleted, action: () => repo.openInExplorer(f.path) },
     { label: 'Blame (줄마다 마지막 변경)', icon: 'blame', action: () => repo.openFileHistory({ path: f.path, rev: f.rev ?? null, tab: 'blame' }) },
   ]
   if (f.rev) {

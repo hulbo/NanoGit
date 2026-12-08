@@ -64,12 +64,16 @@ src/                         화면 (Svelte 5 + TypeScript)
   lib/grep.ts                내용으로 찾기: 맞은 곳 칠하기, 파일 마스크
   lib/find.ts                파일 내용·diff 안에서 찾기(Ctrl+F): 모든 줄에서 맞은 곳 (보기는 보이는 줄만 그린다)
   lib/find.svelte.ts         찾기 상태(Finder)와 Ctrl+F·F3를 받을 보기 고르기
+  lib/tree.ts                탐색 트리: 경로 목록 → 폴더 트리 → 그릴 줄 (폴더 먼저, 한 폴더만 든 폴더는 합침)
+  lib/cm.ts                  탐색의 편집기(CodeMirror 6): 앱 색, 한국어 문구, IntelliJ 키, 파일 이름으로 언어 고르기
+  lib/editors.svelte.ts      탐색의 저장소별 상태: 편집기 탭, 저장(충돌 검사), 디스크가 바뀌면 다시 읽기·충돌 표시
   lib/format.ts              시간·경로 표시
   lib/menus.ts               파일·커밋·브랜치·태그·stash 우클릭 메뉴
   lib/actions.ts             직접 조작 흐름 (확인·입력 대화상자 → 조작 → 알림)
   lib/dialog.ts              조작 대화상자(OpDialog)의 입력 칸 모양
   lib/components/            RepoTabs, Toolbar, Sidebar, HistoryView, StatusView, ActivityView,
-                             OutgoingView, FileHistoryView, FilesView, DiffView, CodeView, CodeText, OpDialog,
+                             OutgoingView, FileHistoryView, ExploreView(탐색), CodeEditor, DiffView, CodeView,
+                             CodeText, OpDialog,
                              QuickOpen(Ctrl+Shift+R), FindInFiles(Ctrl+H), FindBar(Ctrl+F), ...
 src-tauri/src/               백엔드 (Rust, Tauri 2)
   lib.rs                     앱 시작, 명령 등록
@@ -77,8 +81,9 @@ src-tauri/src/               백엔드 (Rust, Tauri 2)
   git/mod.rs                 git 찾기·실행(창 없이, 제한 시간, GIT_OPTIONAL_LOCKS=0), 저장소 찾기, 인코딩
   git/parse.rs               log·status·raw/numstat·blame·reflog 출력 해석
   git/query.rs               조회: 상태, 참조, 히스토리(메시지·작성자 검색, 커밋 ID 찾기, 작성자 목록), 커밋, diff,
-                             push 대기, 파일 이력, blame, 줄 이력, 내용으로 찾기(git grep)
-  git/ops.rs                 직접 조작: 스테이지·헝크·버리기(휴지통), 커밋, push·pull, 브랜치·병합·stash·태그
+                             push 대기, 파일 이력, blame, 줄 이력, 내용으로 찾기(git grep), 편집용 읽기(인코딩·줄 끝·판)
+  git/ops.rs                 직접 조작: 스테이지·헝크·버리기(휴지통), 커밋, push·pull, 브랜치·병합·stash·태그,
+                             탐색 편집기의 파일 저장(SaveFile)
   git/reflog.rs              활동 타임라인 (reflog 파일 직접 읽기, 버려진 커밋 수)
   git/model.rs               화면으로 보내는 데이터
   watch.rs                   저장소 파일 감시와 변화 묶기
@@ -98,6 +103,11 @@ scripts/latest-json.mjs      앱 안 업데이트가 읽는 latest.json 만들�
 - **감시가 먼저**: 조회(`query.rs`, `reflog.rs`)는 저장소를 바꾸지 않고 `GIT_OPTIONAL_LOCKS=0`으로 실행해 AI가 실행 중인 git 명령과 `index.lock`으로 부딪히지 않게 합니다.
 - **조작은 `git/ops.rs`에만**: IPC 명령은 `git_op` 하나이고, 화면에서 사용자가 고르고 확인한 것만 보냅니다. 감시 전용 모드(`readOnly`)면 백엔드가 거부하고, 한 저장소에서는 조작을 한 번에 하나만 실행합니다.
   - 편집기를 띄우지 않습니다(`GIT_EDITOR=true`). 창 없는 git이 편집기를 기다리며 멈추지 않게 합니다.
+- **탐색의 파일 저장도 조작**입니다 (`git_op`의 `saveFile`): 감시 전용 모드면 거부합니다.
+  - 읽을 때 받은 판(`content_version`: 길이 + 해시)과 디스크가 다르면(AI가 그새 고침) 쓰지 않고 `SAVE_CONFLICT`를 돌려주고, 화면이 덮어쓸지 묻습니다.
+  - 인코딩(UTF-8·CP949)·BOM·줄 끝(CRLF/LF)은 읽은 그대로 되살려 씁니다. CP949로 쓸 수 없는 글자가 있으면 저장하지 않습니다.
+  - 편집을 시작하고 처음 저장할 때, 고치기 전 파일을 휴지통에 남깁니다 (커밋된 그대로인 파일은 git에 있으므로 빼고). 쓰기는 임시 파일 + 이름 바꾸기.
+  - 경로는 `check_work_path`로 저장소 안의 보통 경로만 (`..`, 절대 경로, `.git` 아래는 거부).
   - 경로는 `:(literal)`을 붙여 표준 입력으로 넘깁니다(`--pathspec-from-file`). `GIT_LITERAL_PATHSPECS`는 `stash -u`가 새 파일을 치우지 못하게 해서 쓰지 않습니다.
   - 작업 트리 파일을 버리거나 덮어쓰기 전에 지금 파일을 **휴지통**에 남깁니다 (테스트에서는 그냥 지움).
   - 강제 push는 `--force-with-lease`만 씁니다. reset처럼 이력을 지우는 조작은 아직 넣지 않았습니다.

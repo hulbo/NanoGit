@@ -97,11 +97,14 @@
     app.findInFiles = false
   }
 
-  /** 그 파일의 이력을 열고 맞은 줄로 (파일이 바뀌어 있으면 맨 위 "커밋하지 않은 변경"의 내용) */
-  function choose(h: GrepHit | undefined) {
+  /** 탐색 화면이면 편집기에서 그 줄로, 아니면 그 파일의 이력에서 그 줄로 (파일이 바뀌어 있으면 맨 위 "커밋하지 않은 변경"의 내용).
+   *  Ctrl+Enter는 언제나 탐색(편집기)에서 */
+  const inExplorer = $derived(repo.view === 'files')
+  function choose(h: GrepHit | undefined, explore = inExplorer) {
     if (!h) return
     close()
-    repo.openFileHistory({ path: h.path, line: h.line })
+    if (explore) repo.openInExplorer(h.path, h.line)
+    else repo.openFileHistory({ path: h.path, line: h.line })
   }
 
   function move(d: number) {
@@ -121,7 +124,7 @@
       move(e.key === 'PageDown' ? 10 : -10)
     } else if (e.key === 'Enter') {
       e.preventDefault()
-      choose(hit)
+      choose(hit, inExplorer || e.ctrlKey)
     } else if (e.altKey && e.code === 'KeyC') {
       e.preventDefault()
       q.caseSensitive = !q.caseSensitive
@@ -201,7 +204,7 @@
     {/if}
   </div>
   <div class="foot muted">
-    <span>↑↓ 고르기 · Enter·더블클릭: 파일 이력에서 그 줄 보기 · Esc: 닫기</span>
+    <span>↑↓ 고르기 · Enter·더블클릭: {inExplorer ? '편집기에서 그 줄 열기' : '파일 이력에서 그 줄 보기 · Ctrl+Enter: 편집기에서 열기'} · Esc: 닫기</span>
     <span class="grow"></span>
     {#if result?.truncated}<span>너무 많아 앞의 {result.hits.length.toLocaleString()}개만 보입니다</span>{/if}
   </div>

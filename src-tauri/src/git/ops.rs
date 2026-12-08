@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use super::{Git, NETWORK, QUICK, SLOW, check_path, check_rev};
+use super::{Git, NETWORK, QUICK, SLOW, check_path, check_rev, check_work_path, content_version};
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,11 +66,20 @@ pub enum Op {
     RestoreFile { path: String, rev: String },
     /// `.gitignore`에 한 줄 추가
     Ignore { pattern: String },
+    /// 탐색의 편집기에서 저장. 글자는 줄 끝 \n으로 받아 `crlf`면 CRLF로, 인코딩·BOM은 읽을 때 그대로.
+    /// `version`(읽을 때의 판)이 디스크와 다르면 다른 곳(AI 등)에서 바뀐 것이라 막는다 (None이면 덮어쓴다).
+    /// `backup`이면(편집을 시작하고 처음 저장할 때) 지금 파일을 휴지통에 남긴다. 단 HEAD와 같은 추적 파일은 git에서 되살릴 수 있어 남기지 않는다.
+    /// 저장한 내용의 판을 돌려준다
+    SaveFile { path: String, text: String, encoding: String, bom: bool, crlf: bool, version: Option<String>, backup: bool },
 }
+
+/// 저장하려는데 다른 곳에서 파일이 바뀌어 있을 때의 글 (화면이 이 글로 알아본다)
+pub const SAVE_CONFLICT: &str = "다른 곳에서 파일이 바뀌었습니다";
 
 impl Git {
     pub fn apply_op(&self, op: &Op) -> Result<String, String> {
         match op {
+            Op::SaveFile { path, text, encoding, bom, crlf, version, backup } => self.save_file(path, text, encoding, *bom, *crlf, version.as_deref(), *backup),
             Op::Stage { paths } => self.with_paths(&["add", "-A"], &[], paths, SLOW),
             Op::Unstage { paths } => self.unstage(paths),
             Op::Discard { paths, staged } => self.discard(paths, *staged),
@@ -175,6 +184,39 @@ impl Git {
         all.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
         all.extend(tail);
         self.run_op(&all, Some(&input), timeout)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn save_file(&self, path: &str, text: &str, encoding: &str, bom: bool, crlf: bool, version: Option<&str>, backup: bool) -> Result<String, String> {
+        let rel = check_work_path(path)?;
+        let full = self.root().join(rel);
+        let cur = match std::fs::read(&full) {
+            Ok(b) => Some(b),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("파일을 읽지 못했습니다: {rel} ({e})")),
+        };
+        if let Some(v) = version {
+            if cur.as_deref().map(content_version).as_deref() != Some(v) {
+                return Err(format!("{SAVE_CONFLICT}: {rel}"));
+            }
+        }
+        let bytes = encode_text(text, encoding, bom, crlf)?;
+        let ver = content_version(&bytes);
+        if cur.as_deref() == Some(bytes.as_slice()) {
+            return Ok(ver);
+        }
+        if backup && cur.is_some() && !self.clean_tracked(rel) {
+            backup_copy(&full)?;
+        }
+        write_replace(&full, &bytes)?;
+        Ok(ver)
+    }
+
+    /// 추적 중이고 HEAD와 같은 파일 (git에서 되살릴 수 있다)
+    fn clean_tracked(&self, rel: &str) -> bool {
+        let spec = literal(rel);
+        let tracked = self.run(&["ls-files", "-z", "--", &spec], QUICK).is_ok_and(|o| !o.is_empty());
+        tracked && self.run(&["status", "--porcelain", "-z", "--", &spec], QUICK).is_ok_and(|o| o.is_empty())
     }
 
     fn unstage(&self, paths: &[String]) -> Result<String, String> {
@@ -454,6 +496,40 @@ pub fn recycle(paths: &[PathBuf]) -> Result<(), String> {
     }
 }
 
+/// 편집기의 글자 → 저장할 바이트 (읽을 때의 인코딩·BOM·줄 끝으로)
+fn encode_text(text: &str, encoding: &str, bom: bool, crlf: bool) -> Result<Vec<u8>, String> {
+    let lf = text.replace("\r\n", "\n");
+    let s = if crlf { lf.replace('\n', "\r\n") } else { lf };
+    if encoding == "cp949" {
+        let (b, _, bad) = encoding_rs::EUC_KR.encode(&s);
+        if bad {
+            return Err("CP949로 저장할 수 없는 글자(이모지 등)가 있습니다. 그 글자를 지우고 저장하세요".into());
+        }
+        return Ok(b.into_owned());
+    }
+    let mut out = Vec::with_capacity(s.len() + 3);
+    if bom {
+        out.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+    }
+    out.extend_from_slice(s.as_bytes());
+    Ok(out)
+}
+
+/// 같은 폴더의 임시 파일에 다 쓴 뒤 바꿔 넣는다 (쓰다 멈춰도 반쪽 파일이 남지 않게). 바꿔 넣을 수 없으면 그 자리에 쓴다
+fn write_replace(full: &Path, bytes: &[u8]) -> Result<(), String> {
+    let name = full.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = full.with_file_name(format!(".{name}.nanogit-save"));
+    let direct = || std::fs::write(full, bytes).map_err(|e| format!("파일을 저장하지 못했습니다: {} ({e})", full.display()));
+    if std::fs::write(&tmp, bytes).is_err() {
+        return direct();
+    }
+    if std::fs::rename(&tmp, full).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return direct();
+    }
+    Ok(())
+}
+
 /// 파일을 그대로 둔 채 지금 내용을 휴지통에 남긴다 (헝크 버리기 전)
 fn backup_copy(file: &Path) -> Result<(), String> {
     if !file.is_file() {
@@ -707,5 +783,51 @@ mod tests {
         assert!(g.apply_op(&Op::Ignore { pattern: "/build/".into() }).unwrap().contains("이미"));
         assert_eq!(std::fs::read_to_string(root.join(".gitignore")).unwrap(), "/build/\n");
         assert!(g.apply_op(&Op::Ignore { pattern: "a\nb".into() }).is_err());
+    }
+
+    /// 편집기 저장: 인코딩·BOM·줄 끝을 그대로, 다른 곳에서 바뀌었으면 막기, 경로 검사
+    #[test]
+    fn save_file_keeps_format_and_refuses_conflicts() {
+        use crate::git::model::EditFile;
+        let (_tmp, root) = repo();
+        let g = git(&root);
+        let save = |path: &str, text: &str, f: &EditFile, version: Option<&str>| {
+            g.apply_op(&Op::SaveFile { path: path.into(), text: text.into(), encoding: f.encoding.clone(), bom: f.bom, crlf: f.crlf, version: version.map(String::from), backup: true })
+        };
+
+        // UTF-8 + BOM + CRLF
+        std::fs::write(root.join("a.txt"), b"\xEF\xBB\xBFone\r\ntwo\r\n").unwrap();
+        let f = g.read_for_edit("a.txt").unwrap();
+        assert_eq!((f.text.as_str(), f.bom, f.crlf, f.encoding.as_str()), ("one\ntwo\n", true, true, "utf-8"));
+        let v = save("a.txt", "one\n둘\n", &f, Some(&f.version)).unwrap();
+        assert_eq!(std::fs::read(root.join("a.txt")).unwrap(), "\u{feff}one\r\n둘\r\n".as_bytes());
+        assert_eq!(v, g.read_for_edit("a.txt").unwrap().version, "돌려준 판 = 디스크의 판");
+
+        // 다른 곳(AI)에서 바뀌면 막고 그대로 둔다. 판 없이(덮어쓰기)는 된다
+        std::fs::write(root.join("a.txt"), "AI가 고침\n").unwrap();
+        assert!(save("a.txt", "mine\n", &f, Some(&v)).unwrap_err().contains(SAVE_CONFLICT));
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "AI가 고침\n");
+        save("a.txt", "mine\n", &f, None).unwrap();
+        assert_eq!(std::fs::read(root.join("a.txt")).unwrap(), b"\xEF\xBB\xBFmine\r\n");
+
+        // CP949 파일은 CP949로. CP949로 쓸 수 없는 글자는 막는다
+        let (b, _, _) = encoding_rs::EUC_KR.encode("한글\n");
+        std::fs::write(root.join("k.txt"), &b).unwrap();
+        let k = g.read_for_edit("k.txt").unwrap();
+        assert_eq!((k.text.as_str(), k.encoding.as_str(), k.crlf), ("한글\n", "cp949", false));
+        save("k.txt", "한글 고침\n", &k, Some(&k.version)).unwrap();
+        assert_eq!(encoding_rs::EUC_KR.decode(&std::fs::read(root.join("k.txt")).unwrap()).0, "한글 고침\n");
+        assert!(save("k.txt", "😀\n", &k, None).is_err());
+
+        // 저장소 밖·.git 안은 막는다. 임시 파일이 남지 않는다
+        for bad in ["../x.txt", ".git/config", ".GIT/config", "C:/x.txt", "/x.txt"] {
+            assert!(save(bad, "x", &f, None).is_err(), "{bad}");
+            assert!(g.read_for_edit(bad).is_err(), "{bad}");
+        }
+        assert!(std::fs::read_dir(&root).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().contains("nanogit-save")));
+
+        // 이진 파일은 편집하지 않는다
+        std::fs::write(root.join("b.bin"), b"a\0b").unwrap();
+        assert!(g.read_for_edit("b.bin").unwrap().binary);
     }
 }

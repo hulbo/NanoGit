@@ -142,6 +142,24 @@ pub fn check_path(path: &str) -> Result<&str, String> {
     Ok(path)
 }
 
+/// 파일을 직접 읽고 쓸 경로 검사: 저장소 안의 상대 경로만 (절대 경로·`..`·`.git` 안은 막는다)
+pub fn check_work_path(path: &str) -> Result<&str, String> {
+    let p = check_path(path)?;
+    let ok = Path::new(p).components().all(|c| matches!(c, std::path::Component::Normal(n) if !n.eq_ignore_ascii_case(".git")));
+    if !ok {
+        return Err(format!("저장소 안의 파일 경로가 아닙니다: {path}"));
+    }
+    Ok(p)
+}
+
+/// 파일 내용의 판 (크기와 해시). 바뀌었는지 비교하는 데만 쓴다
+pub fn content_version(bytes: &[u8]) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut h);
+    format!("{}-{:016x}", bytes.len(), h.finish())
+}
+
 pub struct RunOutput {
     pub stdout: Vec<u8>,
     pub stderr: String,

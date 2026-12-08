@@ -1,5 +1,6 @@
 <script lang="ts">
-  // Ctrl+Shift+R(이클립스와 같음)·Ctrl+P: 파일을 찾아 바로 이력 조회. *, ?로 like 검색
+  // Ctrl+Shift+R(이클립스와 같음)·Ctrl+P: 파일을 찾아 연다. 탐색 화면이면 편집기에서 (트리도 그 파일로),
+  // 다른 화면이면 이력 조회. *, ?로 like 검색
   import { errorMessage } from '../api'
   import { basename, dirname } from '../format'
   import { isWildcard, searchFiles } from '../fuzzy'
@@ -29,10 +30,14 @@
     idx = 0
   })
 
-  function choose(p: string | undefined, tab: 'diff' | 'blame' = 'diff') {
+  const inExplorer = $derived(repo.view === 'files')
+
+  /** how: explore 편집기에서, diff 이력, blame */
+  function choose(p: string | undefined, how: 'explore' | 'diff' | 'blame' = inExplorer ? 'explore' : 'diff') {
     if (!p) return
     app.quickOpen = false
-    repo.openFileHistory({ path: p, tab })
+    if (how === 'explore') repo.openInExplorer(p)
+    else repo.openFileHistory({ path: p, tab: how })
   }
 
   function onkey(e: KeyboardEvent) {
@@ -43,7 +48,13 @@
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
       idx = Math.max(0, idx - 1)
-    } else if (e.key === 'Enter') choose(shown[idx], e.shiftKey ? 'blame' : 'diff')
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      // 탐색: Enter 편집기, Shift+Enter 이력 / 다른 화면: Enter 이력, Shift+Enter Blame, Ctrl+Enter 편집기
+      if (e.ctrlKey) choose(shown[idx], 'explore')
+      else if (inExplorer) choose(shown[idx], e.shiftKey ? 'diff' : 'explore')
+      else choose(shown[idx], e.shiftKey ? 'blame' : 'diff')
+    }
   }
 </script>
 
@@ -52,7 +63,7 @@
 <div class="qo" role="dialog" aria-label="파일 찾기">
   <div class="in">
     <Icon name="search" size={15} />
-    <input bind:this={input} bind:value={q} onkeydown={onkey} placeholder="이력을 볼 파일 이름 (*, ? 사용 가능 · Enter: 이력, Shift+Enter: Blame)" />
+    <input bind:this={input} bind:value={q} onkeydown={onkey} placeholder={inExplorer ? '열 파일 이름 (*, ? 사용 가능 · Enter: 편집기에서 열기, Shift+Enter: 이력)' : '이력을 볼 파일 이름 (*, ? 사용 가능 · Enter: 이력, Shift+Enter: Blame, Ctrl+Enter: 편집기)'} />
   </div>
   <div class="list">
     {#each shown as p, i (p)}

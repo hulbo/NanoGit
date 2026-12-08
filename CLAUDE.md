@@ -25,6 +25,9 @@ The repository is public (github.com/hulbo/NanoGit): tests, samples and docs use
 - `src-tauri/src/watch.rs`: notify watcher, batches changes per repo into `repo://changed`.
 - `src/lib/state.svelte.ts`: tabs (`Repo`) and what to refresh on a change; `src/lib/mock.ts` is the
   browser-preview backend (keep it in step with `api.ts`).
+- Explorer (탐색, M5): `ExploreView` + `CodeEditor` (CodeMirror 6, setup in `cm.ts`), state per repo in
+  `editors.svelte.ts`. Saving is a direct operation (`git_op` `saveFile`): refused if the file changed
+  on disk since it was read (version check), keeps encoding/BOM/EOL, first save backs up to the Recycle Bin.
 - Docs: `README.md` front page, `docs/PLANNING.md` plan and milestones, `docs/DEVELOPMENT.md` build
   and structure. A user-visible change updates README's feature table when it changes the front page.
 

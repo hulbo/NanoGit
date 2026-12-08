@@ -300,6 +300,26 @@ const sampleStatus = (root: string): Status => ({
   truncated: false,
 })
 
+/** 탐색의 편집기에서 저장한 내용 (미리보기 동안만) */
+const edited = new Map<string, string>()
+const textOf = (path: string) => edited.get(path) ?? sampleLines(path).join('\n') + '\n'
+/** 내용의 판 (백엔드처럼 크기와 해시) */
+const versionOf = (text: string) => {
+  let h = 2166136261
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619)
+  return `${text.length}-${(h >>> 0).toString(16)}`
+}
+/** 바뀐 것을 화면에 알린다 (createMockBackend가 채운다) */
+let emit: (c: RepoChange) => void = () => {}
+
+/** 미리보기에서 "AI가 파일을 고친" 상황을 흉내 낸다 (개발자 도구에서 부른다) */
+export function mockExternalEdit(path: string, text: string) {
+  edited.set(path, text)
+  if (!work.unstaged.some((f) => f.path === path)) work.unstaged.push({ path, oldPath: null, status: 'M' })
+  workMtimes[path] = Date.now()
+  emit({ root: 'C:/Project/sample-app', worktree: true, git: false })
+}
+
 /** 미리보기용 조작: 스테이지·커밋·push는 화면에 반영하고, 나머지는 흉내만 낸다 */
 function mockOp(op: GitOp): string {
   const take = (list: typeof work.staged, paths: string[]) => {
@@ -329,6 +349,13 @@ function mockOp(op: GitOp): string {
       return `To https://github.com/example/sample-app.git\n   ${main[97].slice(0, 7)}..${main[99].slice(0, 7)}  main -> main`
     case 'pull':
       return 'Already up to date.'
+    case 'saveFile': {
+      if (op.version !== null && versionOf(textOf(op.path)) !== op.version) throw new Error(`다른 곳에서 파일이 바뀌었습니다: ${op.path}`)
+      edited.set(op.path, op.text)
+      if (!work.unstaged.some((f) => f.path === op.path) && !work.staged.some((f) => f.path === op.path)) work.unstaged.push({ path: op.path, oldPath: null, status: 'M' })
+      workMtimes[op.path] = Date.now()
+      return versionOf(op.text)
+    }
     case 'merge':
       if (op.rev.includes('feature/login'))
         throw new Error(
@@ -466,6 +493,7 @@ const delay = <T>(v: T, ms = 60) => new Promise<T>((r) => setTimeout(() => r(v),
 
 export function createMockBackend(): Backend {
   const listeners: ((c: RepoChange) => void)[] = []
+  emit = (c) => listeners.forEach((l) => l(c))
   /** 미리보기 중에 "AI가 한" 새 커밋 */
   const live: ActivityEntry[] = []
   let tick = 0
@@ -572,7 +600,12 @@ export function createMockBackend(): Backend {
     activity: (root) => delay(root.includes('api') ? apiActivity() : [...live, ...activity()]),
     fileHistory: (_root, path, _follow, skip, limit) => delay(fileHistory(path).slice(skip, skip + limit)),
     blame: (_root, path) => delay(blame(path)),
-    fileContent: (_root, path) => delay(blob(sampleLines(path).join('\n') + '\n')),
+    fileContent: (_root, path, rev) => delay(blob(rev ? sampleLines(path).join('\n') + '\n' : textOf(path))),
+    editRead: (_root, path) => {
+      const text = textOf(path)
+      // 자바 파일은 CRLF로 흉내 낸다 (상태 줄에 보이게)
+      return delay({ text, binary: false, tooLarge: false, encoding: 'utf-8', bom: false, crlf: path.endsWith('.java'), version: versionOf(text), size: text.length })
+    },
     lineHistory: (_root, path) =>
       delay([
         { commit: toCommit(byShaMap.get(main[99])!), diff: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -8,1 +8,1 @@\n-  const result = parse(value, { strict: false })\n+  const result = parse(value, { strict: true })\n` },

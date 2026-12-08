@@ -213,6 +213,12 @@ pub async fn files_list(root: String, rev: Option<String>) -> Result<Vec<String>
     blocking(move || open(&root)?.files(rev.as_deref())).await
 }
 
+/// 탐색의 편집기로 열 작업 트리 파일 (저장은 git_op의 saveFile)
+#[tauri::command]
+pub async fn file_edit_read(root: String, path: String) -> Result<EditFile, String> {
+    blocking(move || open(&root)?.read_for_edit(&path)).await
+}
+
 /// 내용으로 찾기 (Ctrl+H)
 #[tauri::command]
 pub async fn content_search(root: String, query: GrepQuery) -> Result<GrepResult, String> {

@@ -35,7 +35,7 @@
     ['history', '히스토리', 'history'],
     ['activity', '활동', 'activity'],
     ['outgoing', 'Push 대기', 'push'],
-    ['files', '파일 탐색', 'files'],
+    ['files', '탐색', 'explore'],
   ]
 
   type MenuEntries = ReturnType<typeof commitMenu>

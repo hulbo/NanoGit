@@ -312,6 +312,7 @@
       <span class="title">파일 이력</span>
       <span class="path mono" title={target.path}>{target.path}</span>
       <button class="ghost" title="경로 복사" onclick={() => app.copy(target.path, '경로')}><Icon name="copy" size={13} /></button>
+      <button class="ghost" title="지금 파일을 탐색의 편집기에서 열기 (바로 고칠 수 있습니다)" onclick={() => repo.openInExplorer(target.path, target.line)}><Icon name="explore" size={13} />편집기에서 열기</button>
       <span class="grow"></span>
       <label class="chk" title="이름이 바뀌기 전의 이력까지 따라갑니다 (git log --follow)"><input type="checkbox" bind:checked={follow} />이름 변경 따라가기</label>
       <div class="search">

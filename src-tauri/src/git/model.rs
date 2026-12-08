@@ -217,6 +217,25 @@ pub struct DiffOptions {
     pub context: Option<u32>,
 }
 
+/// 탐색의 편집기로 읽은 작업 트리 파일. 저장할 때 같은 인코딩·BOM·줄 끝으로 되돌린다
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditFile {
+    /// 줄 끝은 \n으로 바꿔 둔다
+    pub text: String,
+    pub binary: bool,
+    /// 너무 커서 앞부분만 읽었다 (편집하지 않는다)
+    pub too_large: bool,
+    /// utf-8 또는 cp949
+    pub encoding: String,
+    pub bom: bool,
+    /// 줄 끝이 CRLF (섞여 있으면 많은 쪽)
+    pub crlf: bool,
+    /// 디스크 내용의 판. 저장할 때 다른 곳(AI 등)에서 바뀌었는지 이것으로 비교한다
+    pub version: String,
+    pub size: u64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TextBlob {
