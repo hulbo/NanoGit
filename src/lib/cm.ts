@@ -205,6 +205,8 @@ export async function languageFor(path: string): Promise<Extension> {
   const d = LanguageDescription.matchFilename(languages, name)
   if (!d) return []
   try {
+    // YAML은 lang-yaml 대신 줄 단위 모드 (주석이 이어지면 강조가 깨지는 파서 버그, cm-yaml.ts)
+    if (d.name === 'YAML') return (await import('./cm-yaml')).yaml()
     return await d.load()
   } catch {
     return []

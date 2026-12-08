@@ -66,6 +66,7 @@ src/                         화면 (Svelte 5 + TypeScript)
   lib/find.svelte.ts         찾기 상태(Finder)와 Ctrl+F·F3를 받을 보기 고르기
   lib/tree.ts                탐색 트리: 경로 목록 → 폴더 트리 → 그릴 줄 (폴더 먼저, 한 폴더만 든 폴더는 합침)
   lib/cm.ts                  탐색의 편집기(CodeMirror 6): 앱 색, 한국어 문구, IntelliJ 키, 파일 이름으로 언어 고르기
+  lib/cm-yaml.ts             편집기의 YAML: 줄 단위 모드 + 들여쓰기로 접기·Enter (lang-yaml은 주석이 이어지면 강조가 깨짐)
   lib/editors.svelte.ts      탐색의 저장소별 상태: 편집기 탭, 저장(충돌 검사), 디스크가 바뀌면 다시 읽기·충돌 표시
   lib/format.ts              시간·경로 표시
   lib/menus.ts               파일·커밋·브랜치·태그·stash 우클릭 메뉴
