@@ -84,7 +84,7 @@
   <button class="tool" title="파일 찾기 (Ctrl+Shift+R, Ctrl+P) · 탐색의 편집기에서 엽니다 (Shift+Enter: 이력 조회) · *, ?로 like 검색" onclick={() => (app.quickOpen = true)}>
     <span class="ic"><Icon name="search" size={20} /></span><span class="lb">파일 찾기</span>
   </button>
-  <button class="tool" title="파일 내용에서 찾기 (Ctrl+H) · 결과를 고르면 탐색 화면이면 편집기에서, 아니면 그 파일의 이력에서 그 줄을 봅니다" onclick={() => (app.findInFiles = true)}>
+  <button class="tool" title="파일 내용에서 찾기 (Ctrl+H) · 결과를 고르면 탐색의 편집기에서 그 줄을 엽니다 (Shift+Enter: 이력에서 그 줄)" onclick={() => (app.findInFiles = true)}>
     <span class="ic"><Icon name="lines" size={20} /></span><span class="lb">내용 찾기</span>
   </button>
   <span class="grow"></span>

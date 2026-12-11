@@ -6,7 +6,7 @@
 
 <script lang="ts">
   // Ctrl+H (인텔리제이 Find in Files): 작업 트리 파일 내용에서 찾는다 (git grep, 무시한 파일·이진 파일 빼고).
-  // Enter·더블클릭이면 그 파일의 이력(Ctrl+Shift+R과 같은 화면)을 열고 맞은 줄로 간다
+  // Enter·더블클릭이면 어느 화면에서 찾든 탐색의 편집기에서 맞은 줄로 간다 (Shift+Enter면 그 파일의 이력에서 그 줄)
   import { onMount } from 'svelte'
   import { errorMessage } from '../api'
   import { basename, dirname } from '../format'
@@ -97,14 +97,13 @@
     app.findInFiles = false
   }
 
-  /** 탐색 화면이면 편집기에서 그 줄로, 아니면 그 파일의 이력에서 그 줄로 (파일이 바뀌어 있으면 맨 위 "커밋하지 않은 변경"의 내용).
-   *  Ctrl+Enter는 언제나 탐색(편집기)에서 */
-  const inExplorer = $derived(repo.view === 'files')
-  function choose(h: GrepHit | undefined, explore = inExplorer) {
+  /** 탐색의 편집기에서 그 줄로 (트리도 그 파일로). history면 그 파일의 이력에서 그 줄로
+   *  (파일이 바뀌어 있으면 맨 위 "커밋하지 않은 변경"의 내용) */
+  function choose(h: GrepHit | undefined, history = false) {
     if (!h) return
     close()
-    if (explore) repo.openInExplorer(h.path, h.line)
-    else repo.openFileHistory({ path: h.path, line: h.line })
+    if (history) repo.openFileHistory({ path: h.path, line: h.line })
+    else repo.openInExplorer(h.path, h.line)
   }
 
   function move(d: number) {
@@ -124,7 +123,8 @@
       move(e.key === 'PageDown' ? 10 : -10)
     } else if (e.key === 'Enter') {
       e.preventDefault()
-      choose(hit, inExplorer || e.ctrlKey)
+      // Enter 탐색(편집기), Shift+Enter 이력
+      choose(hit, e.shiftKey)
     } else if (e.altKey && e.code === 'KeyC') {
       e.preventDefault()
       q.caseSensitive = !q.caseSensitive
@@ -204,7 +204,7 @@
     {/if}
   </div>
   <div class="foot muted">
-    <span>↑↓ 고르기 · Enter·더블클릭: {inExplorer ? '편집기에서 그 줄 열기' : '파일 이력에서 그 줄 보기 · Ctrl+Enter: 편집기에서 열기'} · Esc: 닫기</span>
+    <span>↑↓ 고르기 · Enter·더블클릭: 탐색의 편집기에서 그 줄 열기 · Shift+Enter: 파일 이력에서 그 줄 보기 · Esc: 닫기</span>
     <span class="grow"></span>
     {#if result?.truncated}<span>너무 많아 앞의 {result.hits.length.toLocaleString()}개만 보입니다</span>{/if}
   </div>
