@@ -36,6 +36,7 @@
     ['activity', '활동', 'activity'],
     ['outgoing', 'Push 대기', 'push'],
     ['files', '탐색', 'explore'],
+    ['trash', '버린 변경', 'trash'],
   ]
 
   type MenuEntries = ReturnType<typeof commitMenu>
@@ -78,6 +79,7 @@
         {#if v === 'activity' && warn}<span class="warn-ic" title="최근 위험한 작업이 있습니다"><Icon name="warning" size={13} /></span>{/if}
         {#if v === 'activity' && repo.unseen}<span class="count err">{repo.unseen}</span>{/if}
         {#if v === 'outgoing' && repo.aheadCount}<span class="count">↑{repo.aheadCount}</span>{/if}
+        {#if v === 'trash' && repo.trash?.length}<span class="count muted">{repo.trash.length}</span>{/if}
       </button>
     {/each}
     {#if repo.view === 'fileHistory' && repo.fileHistory}

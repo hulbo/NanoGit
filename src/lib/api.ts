@@ -25,6 +25,7 @@ import type {
   GrepQuery,
   GrepResult,
   EditFile,
+  TrashEntry,
 } from './types'
 import type { TraySummary } from './tray'
 
@@ -65,6 +66,12 @@ export interface Backend {
   fetch(root: string): Promise<string>
   /** 저장소를 바꾸는 조작. git이 남긴 글을 돌려준다 (실패하면 그 글로 던진다) */
   op(root: string, op: GitOp): Promise<string>
+  /** 버린 변경 목록 (최근 것부터). 되살리기는 op의 trashRestore */
+  trashList(root: string): Promise<TrashEntry[]>
+  /** 버린 변경의 diff: 버린 뒤 → 버리기 전 (처음 고쳤을 때 모양) */
+  trashDiff(root: string, id: string, slot: number, options?: DiffOptions): Promise<TextBlob>
+  /** 보관함에서 지운다 (id가 null이면 이 저장소의 모두) */
+  trashRemove(root: string, id: string | null): Promise<void>
   /** 감시할 저장소 목록. 감시를 시작하지 못한 저장소의 오류를 돌려준다 */
   watch(roots: string[]): Promise<string[]>
   onChanged(cb: (c: RepoChange) => void): Promise<() => void>
@@ -136,6 +143,9 @@ async function createTauriBackend(): Promise<Backend> {
     contentSearch: (root, query) => call('content_search', { root, query }),
     fetch: (root) => call('fetch', { root }),
     op: (root, op) => call('git_op', { root, op }),
+    trashList: (root) => call('trash_list', { root }),
+    trashDiff: (root, id, slot, options) => call('trash_diff', { root, id, slot, options: options ?? null }),
+    trashRemove: (root, id) => call('trash_remove', { root, id }),
     watch: (roots) => call('watch_set', { roots }),
     onChanged: (cb) => listen<RepoChange>('repo://changed', (e) => cb(e.payload)),
     openPath: (path) => call('open_path', { path }),

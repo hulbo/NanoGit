@@ -73,7 +73,7 @@ src/                         화면 (Svelte 5 + TypeScript)
   lib/actions.ts             직접 조작 흐름 (확인·입력 대화상자 → 조작 → 알림)
   lib/dialog.ts              조작 대화상자(OpDialog)의 입력 칸 모양
   lib/components/            RepoTabs, Toolbar, Sidebar, HistoryView, StatusView, ActivityView,
-                             OutgoingView, FileHistoryView, ExploreView(탐색), CodeEditor, DiffView, CodeView,
+                             OutgoingView, FileHistoryView, ExploreView(탐색), TrashView(버린 변경), CodeEditor, DiffView, CodeView,
                              CodeText, OpDialog,
                              QuickOpen(Ctrl+Shift+R), FindInFiles(Ctrl+H), FindBar(Ctrl+F), ...
 src-tauri/src/               백엔드 (Rust, Tauri 2)
@@ -83,8 +83,9 @@ src-tauri/src/               백엔드 (Rust, Tauri 2)
   git/parse.rs               log·status·raw/numstat·blame·reflog 출력 해석
   git/query.rs               조회: 상태, 참조, 히스토리(메시지·작성자 검색, 커밋 ID 찾기, 작성자 목록), 커밋, diff,
                              push 대기, 파일 이력, blame, 줄 이력, 내용으로 찾기(git grep), 편집용 읽기(인코딩·줄 끝·판)
-  git/ops.rs                 직접 조작: 스테이지·헝크·버리기(휴지통), 커밋, push·pull, 브랜치·병합·stash·태그,
-                             탐색 편집기의 파일 저장(SaveFile)
+  git/ops.rs                 직접 조작: 스테이지·헝크·버리기, 커밋, push·pull, 브랜치·병합·stash·태그,
+                             탐색 편집기의 파일 저장(SaveFile), 버린 변경 되살리기(TrashRestore)
+  git/trash.rs               버린 변경 보관함 (%LOCALAPPDATA%\NanoGit\trash: 버리기 전·뒤 내용, 30일·300MB 정리)
   git/reflog.rs              활동 타임라인 (reflog 파일 직접 읽기, 버려진 커밋 수)
   git/model.rs               화면으로 보내는 데이터
   watch.rs                   저장소 파일 감시와 변화 묶기
@@ -107,10 +108,11 @@ scripts/latest-json.mjs      앱 안 업데이트가 읽는 latest.json 만들�
 - **탐색의 파일 저장도 조작**입니다 (`git_op`의 `saveFile`): 감시 전용 모드면 거부합니다.
   - 읽을 때 받은 판(`content_version`: 길이 + 해시)과 디스크가 다르면(AI가 그새 고침) 쓰지 않고 `SAVE_CONFLICT`를 돌려주고, 화면이 덮어쓸지 묻습니다.
   - 인코딩(UTF-8·CP949)·BOM·줄 끝(CRLF/LF)은 읽은 그대로 되살려 씁니다. CP949로 쓸 수 없는 글자가 있으면 저장하지 않습니다.
-  - 편집을 시작하고 처음 저장할 때, 고치기 전 파일을 휴지통에 남깁니다 (커밋된 그대로인 파일은 git에 있으므로 빼고). 쓰기는 임시 파일 + 이름 바꾸기.
+  - 편집을 시작하고 처음 저장할 때, 고치기 전 파일을 버린 변경에 남깁니다 (커밋된 그대로인 파일은 git에 있으므로 빼고). 쓰기는 임시 파일 + 이름 바꾸기.
   - 경로는 `check_work_path`로 저장소 안의 보통 경로만 (`..`, 절대 경로, `.git` 아래는 거부).
   - 경로는 `:(literal)`을 붙여 표준 입력으로 넘깁니다(`--pathspec-from-file`). `GIT_LITERAL_PATHSPECS`는 `stash -u`가 새 파일을 치우지 못하게 해서 쓰지 않습니다.
-  - 작업 트리 파일을 버리거나 덮어쓰기 전에 지금 파일을 **휴지통**에 남깁니다 (테스트에서는 그냥 지움).
+  - 작업 트리 파일을 버리거나 덮어쓰기 전에 지금 파일을 **버린 변경**(`git/trash.rs`)에 남깁니다. 남기지 못하면 조작하지 않습니다.
+    조작이 끝나면(실패해도) 버린 뒤 내용도 적고, 바뀌지 않은 파일은 뺍니다. 되살리기는 `git merge-file -p`로 버린 변경만 다시 넣고, 겹치면 `REVIVE_CONFLICT`.
   - 강제 push는 `--force-with-lease`만 씁니다. reset처럼 이력을 지우는 조작은 아직 넣지 않았습니다.
 - 사용자가 준 리비전은 `-`로 시작하면 거부하고(`check_rev`), 경로는 항상 `--` 뒤에 넘깁니다.
 - 테스트·샘플·문서에는 지어낸 이름만 씁니다.

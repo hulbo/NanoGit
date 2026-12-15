@@ -14,8 +14,9 @@ The repository is public (github.com/hulbo/NanoGit): tests, samples and docs use
   run with `GIT_OPTIONAL_LOCKS=0` so they never take `index.lock` from an agent.
 - Direct operations (M3) live only in `git/ops.rs` behind the single `git_op` command: only what the
   user picked and confirmed in the UI, refused in read-only mode, one at a time per repository. Files
-  are sent to the Recycle Bin before being discarded or overwritten; force push is `--force-with-lease`
-  only. Flows (dialogs, confirmations) are in `src/lib/actions.ts`.
+  are kept in NanoGit's 버린 변경 store (`git/trash.rs`, `%LOCALAPPDATA%\NanoGit\trash`, never inside
+  the repo) before being discarded or overwritten, and can be revived from the 버린 변경 view. Force
+  push is `--force-with-lease` only. Flows (dialogs, confirmations) are in `src/lib/actions.ts`.
 - User-supplied revisions go through `git::check_rev` (no leading `-`); paths always follow `--`.
 
 ## Layout
@@ -27,7 +28,7 @@ The repository is public (github.com/hulbo/NanoGit): tests, samples and docs use
   browser-preview backend (keep it in step with `api.ts`).
 - Explorer (탐색, M5): `ExploreView` + `CodeEditor` (CodeMirror 6, setup in `cm.ts`), state per repo in
   `editors.svelte.ts`. Saving is a direct operation (`git_op` `saveFile`): refused if the file changed
-  on disk since it was read (version check), keeps encoding/BOM/EOL, first save backs up to the Recycle Bin.
+  on disk since it was read (version check), keeps encoding/BOM/EOL, first save keeps the old file in 버린 변경.
 - Docs: `README.md` front page, `docs/PLANNING.md` plan and milestones, `docs/DEVELOPMENT.md` build
   and structure. A user-visible change updates README's feature table when it changes the front page.
 

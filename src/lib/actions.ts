@@ -1,9 +1,10 @@
 // 직접 조작 흐름 (M3): 확인·입력 대화상자 → 조작 → 알림.
 // 실제 git 실행은 백엔드(src-tauri/src/git/ops.rs), 여기서는 무엇을 물어보고 무엇을 보낼지만 정한다.
 
+import { errorMessage } from './api'
 import { short } from './format'
 import { app, type Repo } from './state.svelte'
-import type { OutgoingBranch, PullMode, WorkFile } from './types'
+import { REVIVE_CONFLICT, type GitOp, type OutgoingBranch, type PullMode, type TrashEntry, type WorkFile } from './types'
 
 /** 원격 브랜치 이름(`origin/feature/x`)에서 로컬 브랜치 이름 */
 export function localNameOf(remoteBranch: string, remotes: string[]): string {
@@ -51,13 +52,82 @@ export async function discard(repo: Repo, files: WorkFile[], staged: boolean) {
   const text = staged
     ? '고른 파일을 마지막 커밋 상태로 되돌립니다. 스테이지된 변경과 작업 트리 변경이 모두 사라집니다.'
     : '고른 파일의 스테이지 안 된 변경을 버립니다. 스테이지된 변경은 그대로 둡니다.'
-  const ok = await app.confirm('변경 버리기', `${text}${untracked ? `\n추적하지 않는 새 파일 ${untracked}개는 지워집니다.` : ''}\n지금 파일은 휴지통에 남으므로 필요하면 되살릴 수 있습니다.`, {
+  const ok = await app.confirm('변경 버리기', `${text}${untracked ? `\n추적하지 않는 새 파일 ${untracked}개는 지워집니다.` : ''}\n버리기 전 파일은 "버린 변경"에 남아 언제든 되살릴 수 있습니다.`, {
     ok: '버리기',
     danger: true,
     items: files.map((f) => `${f.status} ${f.path}`),
   })
   if (!ok) return
-  await repo.run({ kind: 'discard', paths: pathsOf(files), staged }, '변경 버리기', `파일 ${files.length}개의 변경을 버렸습니다 (휴지통에 남김)`)
+  if ((await repo.run({ kind: 'discard', paths: pathsOf(files), staged }, '변경 버리기')) !== null) keptToast(repo, `파일 ${files.length}개의 변경을 버렸습니다`)
+}
+
+/** 버리거나 되돌린 뒤: 버린 변경으로 가는 버튼이 있는 알림 */
+export function keptToast(repo: Repo, text: string) {
+  app.toast(`${repo.name}: ${text} ("버린 변경"에 남김)`, 'success', { label: '버린 변경', run: () => repo.setView('trash') })
+}
+
+const TRASH_KINDS: Record<string, string> = {
+  discard: '변경 버리기',
+  discardStaged: '마지막 커밋으로 되돌리기',
+  hunk: '부분 버리기',
+  restore: '이 버전으로 되돌리기',
+  save: '편집기 저장 전',
+  revive: '되살리며 덮어씀',
+}
+
+/** 보관함 항목이 무엇을 하다 남은 것인지 */
+export function trashKind(e: TrashEntry): string {
+  const name = TRASH_KINDS[e.kind] ?? e.kind
+  if (e.kind === 'restore' && e.detail) return `${name} (${short(e.detail)})`
+  // 헝크 범위 `-12,6 +12,9`: 버리기 전 파일의 몇째 줄인지
+  const line = e.kind === 'hunk' ? e.detail?.match(/\+(\d+)/)?.[1] : null
+  if (line) return `${name} (${line}줄)`
+  return name
+}
+
+/** 버린 변경 되살리기 (slots가 비면 그 항목의 모든 파일). 겹치는 곳이 있으면 덮어쓸지 묻는다 */
+export async function reviveTrash(repo: Repo, entry: TrashEntry, slots: number[] = []) {
+  const files = entry.files.filter((f) => !slots.length || slots.includes(f.slot))
+  if (!files.length) return
+  const ok = await app.confirm(
+    '되살리기',
+    `버린 변경을 지금 파일에 다시 넣습니다.\n버린 뒤에 그 파일이 또 바뀌었으면 그 변경은 그대로 두고 버린 부분만 다시 넣습니다.`,
+    { ok: '되살리기', items: files.map((f) => f.path) },
+  )
+  if (!ok) return
+  let conflict = ''
+  const op: GitOp = { kind: 'trashRestore', id: entry.id, slots, force: false }
+  const done = `파일 ${files.length}개를 되살렸습니다`
+  const out = await repo.run(op, '되살리기', done, (err) => {
+    if (!err.includes(REVIVE_CONFLICT)) return false
+    conflict = err
+    return true
+  })
+  if (out !== null || !conflict) return
+  const paths = conflict.slice(conflict.indexOf(':') + 1).trim()
+  const force = await app.confirm(
+    '버린 뒤에 같은 곳이 또 바뀌었습니다',
+    `버린 부분만 다시 넣을 수 없습니다. 버리기 전 내용으로 덮어쓸까요?\n덮어쓰면 지금 파일 내용은 "버린 변경"에 남습니다.`,
+    { ok: '덮어쓰기', danger: true, items: paths ? paths.split(', ') : undefined },
+  )
+  if (force) await repo.run({ ...op, force: true }, '되살리기', done)
+}
+
+/** 보관함에서 지운다 (entry가 null이면 이 저장소의 모두). 지우면 되살릴 수 없다 */
+export async function removeTrash(repo: Repo, entry: TrashEntry | null) {
+  const n = entry ? entry.files.length : (repo.trash ?? []).reduce((s, e) => s + e.files.length, 0)
+  const ok = await app.confirm(
+    entry ? '버린 변경 지우기' : '버린 변경 모두 지우기',
+    `${entry ? `${trashKind(entry)}로 남은 파일 ${n}개를` : `이 저장소의 버린 변경 ${repo.trash?.length ?? 0}개(파일 ${n}개)를`} 보관함에서 지웁니다.\n지우면 되살릴 수 없습니다. 저장소의 파일은 바뀌지 않습니다.`,
+    { ok: '지우기', danger: true },
+  )
+  if (!ok) return
+  try {
+    await app.backend.trashRemove(repo.root, entry?.id ?? null)
+  } catch (e) {
+    app.toast(errorMessage(e), 'error')
+  }
+  await repo.refreshTrash()
 }
 
 export async function ignore(repo: Repo, path: string) {
@@ -77,11 +147,11 @@ export async function ignore(repo: Repo, path: string) {
 
 /** 파일을 그 버전 내용으로 (작업 트리만) */
 export async function restoreFile(repo: Repo, path: string, rev: string) {
-  const ok = await app.confirm('이 버전으로 되돌리기', `${path}을(를) ${short(rev)} 버전 내용으로 바꿉니다. 스테이지는 그대로이고, 바뀐 내용은 파일 상태에 변경으로 보입니다.\n지금 파일은 휴지통에 남습니다.`, {
+  const ok = await app.confirm('이 버전으로 되돌리기', `${path}을(를) ${short(rev)} 버전 내용으로 바꿉니다. 스테이지는 그대로이고, 바뀐 내용은 파일 상태에 변경으로 보입니다.\n지금 파일은 "버린 변경"에 남습니다.`, {
     ok: '되돌리기',
   })
   if (!ok) return
-  await repo.run({ kind: 'restoreFile', path, rev }, '이 버전으로 되돌리기', `${path}을(를) ${short(rev)} 버전으로 되돌렸습니다`)
+  if ((await repo.run({ kind: 'restoreFile', path, rev }, '이 버전으로 되돌리기')) !== null) keptToast(repo, `${path}을(를) ${short(rev)} 버전으로 되돌렸습니다`)
 }
 
 /** 커밋 (입력란의 메시지). 설정에 따라 바로 push */

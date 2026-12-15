@@ -79,7 +79,7 @@ export class Editors {
 
   /** 마지막으로 읽거나 저장한 내용 (고쳤는지 비교) */
   private saved = new Map<string, Text>()
-  /** 편집을 시작한 뒤 한 번 저장했다 (처음 저장할 때만 지금 파일을 휴지통에 남긴다) */
+  /** 편집을 시작한 뒤 한 번 저장했다 (처음 저장할 때만 지금 파일을 버린 변경에 남긴다) */
   private backedUp = new Set<string>()
   private used = new Map<string, number>()
   /** 탭마다 읽기·저장할 때 올라가는 번호: 그 사이에 읽은 디스크 내용은 버린다 */
@@ -252,7 +252,7 @@ export class Editors {
     if (t && saved) t.dirty = !next.doc.eq(saved)
   }
 
-  /** 저장 (Ctrl+S). force면 디스크가 바뀌었어도 덮어쓴다 (디스크 내용은 휴지통에) */
+  /** 저장 (Ctrl+S). force면 디스크가 바뀌었어도 덮어쓴다 (디스크 내용은 버린 변경에) */
   async save(path = this.active ?? '', force = false): Promise<boolean> {
     const t = this.tab(path)
     if (!t || !this.states.has(path) || t.loading || t.saving || t.binary) return false
@@ -288,6 +288,7 @@ export class Editors {
       t.conflict = false
       t.missing = false
       void this.repo.refreshStatus()
+      if (this.repo.trash) void this.repo.refreshTrash()
       return true
     } catch (e) {
       const msg = errorMessage(e)
@@ -307,7 +308,7 @@ export class Editors {
   async resolveConflict(path: string): Promise<boolean> {
     const ok = await app.confirm(
       '다른 곳에서 파일이 바뀌었습니다',
-      `편집하는 동안 다른 곳(AI 등)에서 이 파일을 바꿨습니다. 내 내용으로 덮어쓸까요? 디스크의 지금 내용은 휴지통에 남깁니다.\n취소하면 그대로 두고, 편집기 위의 "디스크 내용으로 다시 읽기"로 내 변경을 버릴 수 있습니다.`,
+      `편집하는 동안 다른 곳(AI 등)에서 이 파일을 바꿨습니다. 내 내용으로 덮어쓸까요? 디스크의 지금 내용은 "버린 변경"에 남깁니다.\n취소하면 그대로 두고, 편집기 위의 "디스크 내용으로 다시 읽기"로 내 변경을 버릴 수 있습니다.`,
       { ok: '내 내용으로 덮어쓰기', danger: true, items: [path] },
     )
     return ok ? this.save(path, true) : false

@@ -5,11 +5,11 @@ import { describe, newSince } from './activity'
 import { Editors } from './editors.svelte'
 import { buildNotices } from './notify'
 import type { TraySummary } from './tray'
-import type { ActivityEntry, AppInfo, Author, Commit, GitOp, UpdateInfo, OutgoingBranch, Refs, RepoChange, Settings, Status } from './types'
+import type { ActivityEntry, AppInfo, Author, Commit, GitOp, UpdateInfo, OutgoingBranch, Refs, RepoChange, Settings, Status, TrashEntry } from './types'
 import type { MenuEntry } from './components/ContextMenu.svelte'
 import type { DialogSpec, DialogValues } from './dialog'
 
-export type View = 'status' | 'history' | 'activity' | 'outgoing' | 'files' | 'fileHistory'
+export type View = 'status' | 'history' | 'activity' | 'outgoing' | 'files' | 'trash' | 'fileHistory'
 
 export interface Toast {
   id: number
@@ -92,6 +92,8 @@ export class Repo {
   unseen = $state(0)
 
   fileHistory = $state<FileHistoryTarget | null>(null)
+  /** 버린 변경 보관함 (최근 것부터) */
+  trash = $state.raw<TrashEntry[] | null>(null)
   /** 마지막으로 변화를 감지한 시각(ms): 탭의 깜빡이는 점 */
   pulse = $state(0)
   /** 진행 중인 조작 이름 (커밋, push …) */
@@ -231,6 +233,14 @@ export class Repo {
     }
   }
 
+  async refreshTrash() {
+    try {
+      this.trash = await app.backend.trashList(this.root)
+    } catch (e) {
+      app.toast(`${this.name}: ${errorMessage(e)}`, 'error')
+    }
+  }
+
   /** 활동을 다시 읽고, 처음이 아니면 새 활동을 알린다 */
   async refreshActivity(notify: boolean) {
     try {
@@ -260,7 +270,7 @@ export class Repo {
   /** 처음 열 때 또는 F5 */
   async refreshAll() {
     this.loadedOnce = true
-    await Promise.all([this.refreshStatus(), this.refreshRefs(), this.loadLog(true), this.refreshActivity(false), this.refreshOutgoing()])
+    await Promise.all([this.refreshStatus(), this.refreshRefs(), this.loadLog(true), this.refreshActivity(false), this.refreshOutgoing(), this.refreshTrash()])
   }
 
   /** 사용자가 고른 새로고침 (F5·툴바): 보이는 diff·작성자 목록까지 다시 읽고, 도는 동안 툴바 아이콘이 돈다 */
@@ -304,7 +314,13 @@ export class Repo {
    * 조작 실행: 진행 표시, 끝나면 화면을 다시 읽고, 실패하면 git이 남긴 글을 보여 준다.
    * 성공하면 git 출력, 실패하면 null. `done`은 성공 알림 글 (null이면 알리지 않음)
    */
-  async run(op: GitOp, label: string, done: string | null | ((out: string) => string | null) = null): Promise<string | null> {
+  async run(
+    op: GitOp,
+    label: string,
+    done: string | null | ((out: string) => string | null) = null,
+    /** 실패 글을 직접 다루면 true (알림을 띄우지 않는다) */
+    handled?: (error: string) => boolean,
+  ): Promise<string | null> {
     if (this.busy) {
       app.toast(`${this.name}: ${this.busy} 중입니다. 끝난 뒤 다시 해 보세요`, 'warn')
       return null
@@ -317,6 +333,7 @@ export class Repo {
       return out
     } catch (e) {
       const text = errorMessage(e)
+      if (handled?.(text)) return null
       // 알림에는 가장 중요한 한 줄 (오류·충돌 줄, 없으면 첫 줄)
       const lines = text
         .split(/\r?\n/)
@@ -341,12 +358,15 @@ export class Repo {
     const tasks: Promise<unknown>[] = [this.refreshStatus(), this.refreshRefs(), this.refreshActivity(false)]
     if (this.loadedOnce) tasks.push(this.loadLog(true))
     if (this.loadedOnce || this.outgoing) tasks.push(this.refreshOutgoing())
+    // 버리기·되돌리기·되살리기는 보관함을 바꾼다
+    if (this.trash) tasks.push(this.refreshTrash())
     await Promise.all(tasks)
   }
 
   setView(v: View) {
     this.view = v
     if (v === 'activity') this.unseen = 0
+    if (v === 'trash') void this.refreshTrash()
     if (v === 'outgoing' && !this.outgoing) void this.refreshOutgoing()
   }
 

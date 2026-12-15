@@ -49,6 +49,7 @@ pub fn run() {
             // 바탕화면의 "NanoGit 업데이트" 바로가기: 설치본이 처음 켜질 때 한 번 만든다
             shortcut::ensure_on_start(store.dir().to_path_buf(), app.package_info().name.clone());
             app.manage(Arc::new(AppCore {
+                trash_dir: Store::trash_dir(&app.package_info().name),
                 store,
                 settings: Mutex::new(settings),
                 hub,
@@ -90,6 +91,9 @@ pub fn run() {
             commands::file_edit_read,
             commands::fetch,
             commands::git_op,
+            commands::trash_list,
+            commands::trash_diff,
+            commands::trash_remove,
             commands::watch_set,
             commands::open_path,
             commands::reveal_path,

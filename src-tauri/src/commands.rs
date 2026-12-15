@@ -10,6 +10,7 @@ use tauri::State;
 
 use crate::git::model::*;
 use crate::git::ops::Op;
+use crate::git::trash::TrashEntry;
 use crate::git::{Git, display, find_repo, norm};
 use crate::store::{Settings, Store};
 use crate::watch::WatchHub;
@@ -18,6 +19,8 @@ pub const EVENT_CHANGED: &str = "repo://changed";
 
 pub struct AppCore {
     pub store: Store,
+    /// 버린 변경 보관함 (`%LOCALAPPDATA%\NanoGit\trash`)
+    pub trash_dir: PathBuf,
     pub settings: Mutex<Settings>,
     pub hub: Arc<WatchHub>,
     /// 조작이 진행 중인 저장소 (한 저장소에 조작 하나씩)
@@ -61,6 +64,11 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Sen
 
 fn open(root: &str) -> Result<Git, String> {
     Git::open(Path::new(root))
+}
+
+/// 버린 변경 보관함을 담는 폴더
+fn trash_base(core: &AppCore) -> PathBuf {
+    core.trash_dir.clone()
 }
 
 #[derive(Serialize)]
@@ -232,11 +240,38 @@ pub async fn git_op(core: Core<'_>, root: String, op: Op) -> Result<String, Stri
         return Err("감시 전용 모드라 저장소를 바꾸지 않습니다. 설정에서 감시 전용 모드를 끄세요".into());
     }
     let busy = core.busy.clone();
+    let base = trash_base(&core);
     blocking(move || {
         let _guard = BusyGuard::take(&busy, &root)?;
-        Git::open_write(Path::new(&root))?.apply_op(&op)
+        Git::open_write(Path::new(&root))?.with_trash(base).apply_op(&op)
     })
     .await
+}
+
+/// 버린 변경 목록 (최근 것부터). 오래된 것은 이때 지운다
+#[tauri::command]
+pub async fn trash_list(core: Core<'_>, root: String) -> Result<Vec<TrashEntry>, String> {
+    let base = trash_base(&core);
+    blocking(move || {
+        let t = open(&root)?.with_trash(base).trash()?;
+        t.prune(None);
+        Ok(t.list())
+    })
+    .await
+}
+
+/// 버린 변경의 diff (버린 뒤 → 버리기 전)
+#[tauri::command]
+pub async fn trash_diff(core: Core<'_>, root: String, id: String, slot: u32, options: Option<DiffOptions>) -> Result<TextBlob, String> {
+    let base = trash_base(&core);
+    blocking(move || open(&root)?.with_trash(base).trash_diff(&id, slot, &options.unwrap_or_default())).await
+}
+
+/// 버린 변경을 보관함에서 지운다 (`id`가 없으면 이 저장소의 모두). 저장소는 바꾸지 않는다
+#[tauri::command]
+pub async fn trash_remove(core: Core<'_>, root: String, id: Option<String>) -> Result<(), String> {
+    let base = trash_base(&core);
+    blocking(move || open(&root)?.with_trash(base).trash()?.remove(id.as_deref())).await
 }
 
 #[tauri::command]

@@ -339,6 +339,33 @@ impl Git {
         Ok(to_blob(&out.stdout, out.truncated))
     }
 
+    /// 버린 변경의 diff: 버린 뒤 → 버리기 전 (처음 고쳤을 때 파일 상태에서 보던 모양). 경로는 원래 파일 경로로 보인다
+    pub fn trash_diff(&self, id: &str, slot: u32, opts: &DiffOptions) -> Result<TextBlob, String> {
+        let trash = self.trash()?;
+        let entry = trash.entry(id)?;
+        let f = entry.files.iter().find(|f| f.slot == slot).ok_or("버린 변경의 파일을 찾지 못했습니다")?;
+        if f.binary {
+            return Ok(TextBlob { text: String::new(), binary: true, truncated: false, encoding: "binary".into(), size: f.size });
+        }
+        let (before, after) = trash.slot_paths(id, slot)?;
+        let (b, a) = (before.to_string_lossy().into_owned(), after.to_string_lossy().into_owned());
+        let mut args: Vec<String> = vec!["diff".into(), "--no-index".into(), "--no-ext-diff".into(), "--no-color".into()];
+        if opts.ignore_whitespace {
+            args.push("-w".into());
+        }
+        if let Some(c) = opts.context {
+            args.push(format!("-U{}", c.min(10000)));
+        }
+        args.extend(["--".into(), a, b]);
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = self.run_raw(&refs, None, SLOW, &[1])?;
+        let mut blob = to_blob(&out.stdout, out.truncated);
+        if !blob.binary {
+            blob.text = with_path(&blob.text, &f.path);
+        }
+        Ok(blob)
+    }
+
     /// 파일 내용. `rev`가 없으면 작업 트리의 파일
     pub fn file_content(&self, path: &str, rev: Option<&str>) -> Result<TextBlob, String> {
         let path = check_path(path)?;
@@ -584,6 +611,14 @@ fn push_paths(args: &mut Vec<String>, path: &str, old_path: Option<&str>) -> Res
     }
     args.push(check_path(path)?.into());
     Ok(())
+}
+
+/// `diff --no-index`의 머리(보관함 안의 경로)를 원래 파일 경로로 바꾼다
+fn with_path(diff: &str, path: &str) -> String {
+    match diff.find("\n@@ ") {
+        Some(i) => format!("diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}{}", &diff[i..]),
+        None => String::new(),
+    }
 }
 
 fn to_blob(bytes: &[u8], truncated: bool) -> TextBlob {

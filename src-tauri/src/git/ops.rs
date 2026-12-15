@@ -3,14 +3,15 @@
 //! - `Git::open_write`로 연 git은 편집기를 띄우지 않는다(`GIT_EDITOR=true`).
 //! - 경로는 `:(literal)`을 붙여(`a[1].txt`를 패턴으로 해석하지 않게) 표준 입력으로 넘긴다(`--pathspec-from-file`).
 //!   파일이 많아도 명령줄 길이 제한에 걸리지 않는다. (`GIT_LITERAL_PATHSPECS`는 `stash -u`가 파일을 치우지 못하게 해서 쓰지 않는다)
-//! - 작업 트리 파일을 버리거나 덮어쓰기 전에 지금 파일을 휴지통에 남긴다. 잘못 버려도 되살릴 수 있다.
+//! - 작업 트리 파일을 버리거나 덮어쓰기 전에 지금 파일을 버린 변경 보관함(`trash`)에 남긴다. 잘못 버려도 되살릴 수 있다.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::Deserialize;
 
 use super::{Git, NETWORK, QUICK, SLOW, check_path, check_rev, check_work_path, content_version};
+use super::trash::TrashFile;
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,15 +67,21 @@ pub enum Op {
     RestoreFile { path: String, rev: String },
     /// `.gitignore`에 한 줄 추가
     Ignore { pattern: String },
+    /// 버린 변경 되살리기 (`slots`가 비면 그 항목의 모든 파일). 버린 뒤에 그 파일이 또 바뀌었으면 버린 변경만 다시 넣고,
+    /// 겹쳐서 넣을 수 없으면 막는다(`REVIVE_CONFLICT`). `force`면 버리기 전 내용으로 덮어쓴다 (지금 파일은 보관함에)
+    TrashRestore { id: String, slots: Vec<u32>, force: bool },
     /// 탐색의 편집기에서 저장. 글자는 줄 끝 \n으로 받아 `crlf`면 CRLF로, 인코딩·BOM은 읽을 때 그대로.
     /// `version`(읽을 때의 판)이 디스크와 다르면 다른 곳(AI 등)에서 바뀐 것이라 막는다 (None이면 덮어쓴다).
-    /// `backup`이면(편집을 시작하고 처음 저장할 때) 지금 파일을 휴지통에 남긴다. 단 HEAD와 같은 추적 파일은 git에서 되살릴 수 있어 남기지 않는다.
+    /// `backup`이면(편집을 시작하고 처음 저장할 때) 지금 파일을 버린 변경에 남긴다. 단 HEAD와 같은 추적 파일은 git에서 되살릴 수 있어 남기지 않는다.
     /// 저장한 내용의 판을 돌려준다
     SaveFile { path: String, text: String, encoding: String, bom: bool, crlf: bool, version: Option<String>, backup: bool },
 }
 
 /// 저장하려는데 다른 곳에서 파일이 바뀌어 있을 때의 글 (화면이 이 글로 알아본다)
 pub const SAVE_CONFLICT: &str = "다른 곳에서 파일이 바뀌었습니다";
+
+/// 되살리려는데 버린 뒤에 바뀐 곳과 겹칠 때의 글 (화면이 이 글로 알아보고 덮어쓸지 묻는다)
+pub const REVIVE_CONFLICT: &str = "버린 뒤에 바뀐 곳과 겹칩니다";
 
 impl Git {
     pub fn apply_op(&self, op: &Op) -> Result<String, String> {
@@ -163,10 +170,12 @@ impl Git {
             Op::RestoreFile { path, rev } => {
                 let path = check_path(path)?;
                 let rev = check_rev(rev)?;
-                recycle(&[self.root().join(path)])?;
-                self.run_op(&["restore", &format!("--source={rev}"), "--worktree", "--", &literal(path)], None, SLOW)
+                self.keeping("restore", Some(rev.to_string()), &[path], || {
+                    self.run_op(&["restore", &format!("--source={rev}"), "--worktree", "--", &literal(path)], None, SLOW)
+                })
             }
             Op::Ignore { pattern } => self.ignore(pattern),
+            Op::TrashRestore { id, slots, force } => self.revive(id, slots, *force),
         }
     }
 
@@ -206,7 +215,7 @@ impl Git {
             return Ok(ver);
         }
         if backup && cur.is_some() && !self.clean_tracked(rel) {
-            backup_copy(&full)?;
+            return self.keeping("save", None, &[rel], || write_replace(&full, &bytes).map(|_| ver));
         }
         write_replace(&full, &bytes)?;
         Ok(ver)
@@ -234,32 +243,130 @@ impl Git {
         let worktree: HashSet<&str> = st.unstaged.iter().filter(|f| f.status != "?").map(|f| f.path.as_str()).collect();
         let indexed: HashSet<&str> =
             st.staged.iter().chain(st.conflicted.iter()).flat_map(|f| std::iter::once(f.path.as_str()).chain(f.old_path.as_deref())).collect();
-        let mut trash: Vec<PathBuf> = Vec::new();
+        let mut gone: Vec<&str> = Vec::new();
         let mut restore: Vec<String> = Vec::new();
+        let mut keep: Vec<&str> = Vec::new();
         for p in paths {
             let p = check_path(p)?;
             if untracked.contains(p) {
-                trash.push(self.root().join(p));
+                gone.push(p);
+                keep.push(p);
             } else if worktree.contains(p) || (staged && indexed.contains(p)) {
-                trash.push(self.root().join(p));
                 restore.push(p.to_string());
+                keep.push(p);
             }
         }
-        if trash.is_empty() && restore.is_empty() {
+        if keep.is_empty() {
             return Err("버릴 변경이 없습니다".into());
         }
-        // 지금 파일을 먼저 휴지통에 남긴 뒤 되돌린다
-        recycle(&trash)?;
-        if restore.is_empty() {
-            return Ok(String::new());
+        // 지금 파일을 먼저 보관함에 남긴 뒤 되돌린다
+        self.keeping(if staged { "discardStaged" } else { "discard" }, None, &keep, || {
+            for p in &gone {
+                match std::fs::remove_file(self.root().join(p)) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(format!("파일을 지우지 못했습니다: {p} ({e})")),
+                }
+            }
+            if restore.is_empty() {
+                Ok(String::new())
+            } else if !staged {
+                self.with_paths(&["restore", "--worktree"], &[], &restore, SLOW)
+            } else if self.has_head() {
+                self.with_paths(&["restore", "--source=HEAD", "--staged", "--worktree"], &[], &restore, SLOW)
+            } else {
+                self.with_paths(&["rm", "--cached", "-q", "-r", "--ignore-unmatch"], &[], &restore, SLOW)
+            }
+        })
+    }
+
+    /// 파일들을 버린 변경에 남기고 `f`(조작)를 한 뒤, 실패했어도 버린 뒤 내용을 적는다.
+    /// 남기지 못하면 조작하지 않는다
+    fn keeping<T>(&self, kind: &str, detail: Option<String>, paths: &[&str], f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        let pending = self.trash()?.keep(self.root(), kind, detail, paths)?;
+        let r = f();
+        let kept = pending.finish();
+        match (r, kept) {
+            (Ok(v), Ok(_)) => Ok(v),
+            (Err(e), _) => Err(e),
+            (Ok(_), Err(e)) => Err(format!("조작은 끝났지만 {e}")),
         }
-        if !staged {
-            self.with_paths(&["restore", "--worktree"], &[], &restore, SLOW)
-        } else if self.has_head() {
-            self.with_paths(&["restore", "--source=HEAD", "--staged", "--worktree"], &[], &restore, SLOW)
-        } else {
-            self.with_paths(&["rm", "--cached", "-q", "-r", "--ignore-unmatch"], &[], &restore, SLOW)
+    }
+
+    /// 버린 변경 되살리기. 모든 파일을 먼저 맞춰 보고, 하나라도 겹치면 아무것도 바꾸지 않는다
+    fn revive(&self, id: &str, slots: &[u32], force: bool) -> Result<String, String> {
+        let trash = self.trash()?;
+        let entry = trash.entry(id)?;
+        let files: Vec<&TrashFile> = entry.files.iter().filter(|f| slots.is_empty() || slots.contains(&f.slot)).collect();
+        if files.is_empty() {
+            return Err("되살릴 파일이 없습니다".into());
         }
+        let read = |p: &Path| std::fs::read(p).map_err(|e| format!("버린 변경을 읽지 못했습니다: {e}"));
+        let mut plan: Vec<(&str, Vec<u8>)> = Vec::new();
+        let mut overwrite: Vec<&str> = Vec::new();
+        let mut conflicts: Vec<&str> = Vec::new();
+        for f in &files {
+            let rel = check_work_path(&f.path)?;
+            let (bp, ap) = trash.slot_paths(id, f.slot)?;
+            let before = read(&bp)?;
+            let after = read(&ap)?;
+            let full = self.root().join(rel);
+            let cur = match std::fs::read(&full) {
+                Ok(b) => Some(b),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(format!("지금 파일을 읽지 못했습니다: {rel} ({e})")),
+            };
+            if cur.as_deref() == Some(before.as_slice()) {
+                continue; // 이미 버리기 전 그대로
+            }
+            // 버린 뒤 그대로면 버리기 전 내용을 그대로 쓴다
+            let untouched = match &cur {
+                None => f.gone,
+                Some(c) => !f.gone && *c == after,
+            };
+            if untouched || force {
+                if !untouched && cur.is_some() {
+                    overwrite.push(rel);
+                }
+                plan.push((rel, before));
+            } else if f.binary || f.gone || cur.is_none() {
+                conflicts.push(rel);
+            } else {
+                // 버린 뒤에 또 바뀌었다: 버린 변경(after → before)만 지금 파일에 넣는다
+                match self.merge_file(&full, &ap, &bp) {
+                    Ok(merged) => plan.push((rel, merged)),
+                    Err(_) => conflicts.push(rel),
+                }
+            }
+        }
+        if !conflicts.is_empty() {
+            return Err(format!("{REVIVE_CONFLICT}: {}", conflicts.join(", ")));
+        }
+        let write = || -> Result<String, String> {
+            for (rel, bytes) in &plan {
+                let full = self.root().join(rel);
+                if let Some(dir) = full.parent() {
+                    std::fs::create_dir_all(dir).map_err(|e| format!("폴더를 만들지 못했습니다: {e}"))?;
+                }
+                write_replace(&full, bytes)?;
+            }
+            // 알릴 글은 화면이 만든다
+            Ok(String::new())
+        };
+        // 덮어써서 사라지는 지금 파일도 보관함에 남긴다
+        let out = if overwrite.is_empty() { write()? } else { self.keeping("revive", None, &overwrite, write)? };
+        trash.mark_restored(id, &files.iter().map(|f| f.slot).collect::<Vec<_>>())?;
+        Ok(out)
+    }
+
+    /// 3방향 병합: `base` → `other`의 변경을 `current`에 넣은 결과 (겹치면 Err)
+    fn merge_file(&self, current: &Path, base: &Path, other: &Path) -> Result<Vec<u8>, String> {
+        let (c, b, o) = (current.to_string_lossy(), base.to_string_lossy(), other.to_string_lossy());
+        let out = self.run_raw(&["merge-file", "-p", "--", &c, &b, &o], None, SLOW, &[])?;
+        if out.truncated {
+            return Err("파일이 너무 큽니다".into());
+        }
+        Ok(out.stdout)
     }
 
     fn hunk(&self, path: &str, header: &str, action: HunkAction) -> Result<String, String> {
@@ -273,15 +380,11 @@ impl Git {
         args.extend(["--", &lp]);
         let diff = self.run_raw(&args, None, SLOW, &[])?.stdout;
         let patch = pick_hunk(&diff, header)?;
-        let apply: &[&str] = match action {
-            HunkAction::Stage => &["apply", "--cached", "--whitespace=nowarn", "-"],
-            HunkAction::Unstage => &["apply", "--cached", "-R", "--whitespace=nowarn", "-"],
-            HunkAction::Discard => {
-                backup_copy(&self.root().join(path))?;
-                &["apply", "-R", "--whitespace=nowarn", "-"]
-            }
-        };
-        self.run_op(apply, Some(&patch), QUICK)
+        match action {
+            HunkAction::Stage => self.run_op(&["apply", "--cached", "--whitespace=nowarn", "-"], Some(&patch), QUICK),
+            HunkAction::Unstage => self.run_op(&["apply", "--cached", "-R", "--whitespace=nowarn", "-"], Some(&patch), QUICK),
+            HunkAction::Discard => self.keeping("hunk", hunk_range(header), &[path], || self.run_op(&["apply", "-R", "--whitespace=nowarn", "-"], Some(&patch), QUICK)),
+        }
     }
 
     fn commit_with(&self, message: &str, amend: bool) -> Result<String, String> {
@@ -454,48 +557,6 @@ fn hunk_range(line: &str) -> Option<String> {
     Some(rest[..rest.find(" @@")?].to_string())
 }
 
-/// 파일들을 휴지통으로 보낸다 (없는 파일은 건너뜀). 테스트에서는 그냥 지운다
-pub fn recycle(paths: &[PathBuf]) -> Result<(), String> {
-    let paths: Vec<&PathBuf> = paths.iter().filter(|p| p.symlink_metadata().is_ok_and(|m| !m.is_dir())).collect();
-    if paths.is_empty() {
-        return Ok(());
-    }
-    #[cfg(all(windows, not(test)))]
-    {
-        use windows_sys::Win32::UI::Shell::{FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SHFILEOPSTRUCTW, SHFileOperationW};
-        // 이중 NUL로 끝나는 전체 경로 목록
-        let mut from: Vec<u16> = Vec::new();
-        for p in &paths {
-            from.extend(p.to_string_lossy().replace('/', "\\").encode_utf16());
-            from.push(0);
-        }
-        from.push(0);
-        let mut op = SHFILEOPSTRUCTW {
-            hwnd: std::ptr::null_mut(),
-            wFunc: FO_DELETE,
-            pFrom: from.as_ptr(),
-            pTo: std::ptr::null(),
-            fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT) as _,
-            fAnyOperationsAborted: 0,
-            hNameMappings: std::ptr::null_mut(),
-            lpszProgressTitle: std::ptr::null(),
-        };
-        // SAFETY: from은 이중 NUL로 끝나고 호출이 끝날 때까지 살아 있다
-        let r = unsafe { SHFileOperationW(&mut op) };
-        if r != 0 || op.fAnyOperationsAborted != 0 {
-            return Err(format!("파일을 휴지통으로 옮기지 못했습니다 (코드 {r}). 파일을 다른 프로그램이 쓰고 있는지 확인하세요"));
-        }
-        Ok(())
-    }
-    #[cfg(any(not(windows), test))]
-    {
-        for p in paths {
-            std::fs::remove_file(p).map_err(|e| format!("{}: {e}", p.display()))?;
-        }
-        Ok(())
-    }
-}
-
 /// 편집기의 글자 → 저장할 바이트 (읽을 때의 인코딩·BOM·줄 끝으로)
 fn encode_text(text: &str, encoding: &str, bom: bool, crlf: bool) -> Result<Vec<u8>, String> {
     let lf = text.replace("\r\n", "\n");
@@ -530,28 +591,15 @@ fn write_replace(full: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// 파일을 그대로 둔 채 지금 내용을 휴지통에 남긴다 (헝크 버리기 전)
-fn backup_copy(file: &Path) -> Result<(), String> {
-    if !file.is_file() {
-        return Ok(());
-    }
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-    let dir = std::env::temp_dir().join("NanoGit-backup").join(stamp.to_string());
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let copy = dir.join(file.file_name().unwrap_or_default());
-    std::fs::copy(file, &copy).map_err(|e| format!("버리기 전 사본을 만들지 못했습니다: {e}"))?;
-    let r = recycle(&[copy]);
-    let _ = std::fs::remove_dir(&dir);
-    r
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use crate::git::query::tests::sh;
 
+    /// 버린 변경 보관함은 저장소 옆 폴더 (`<임시>/trash`)
     fn git(root: &Path) -> Git {
-        Git::open_write(root).unwrap()
+        Git::open_write(root).unwrap().with_trash(root.parent().unwrap().join("trash"))
     }
 
     fn status_line(g: &Git) -> String {
@@ -783,6 +831,77 @@ mod tests {
         assert!(g.apply_op(&Op::Ignore { pattern: "/build/".into() }).unwrap().contains("이미"));
         assert_eq!(std::fs::read_to_string(root.join(".gitignore")).unwrap(), "/build/\n");
         assert!(g.apply_op(&Op::Ignore { pattern: "a\nb".into() }).is_err());
+    }
+
+    /// 버린 변경: 버리기·부분 버리기·되돌리기·저장이 보관함에 남고, 되살릴 수 있다
+    #[test]
+    fn discarded_changes_are_kept_and_revived() {
+        let (_t, root) = repo();
+        let g = git(&root);
+        let base: String = (1..=30).map(|i| format!("line {i}\n")).collect();
+        std::fs::write(root.join("a.txt"), &base).unwrap();
+        sh(&root, &["add", "-A"]);
+        sh(&root, &["commit", "-qm", "base"]);
+        let trash = g.trash().unwrap();
+        let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+
+        // 버리기: 고친 파일 + 새 파일
+        let mine = base.replace("line 3\n", "line 3 mine\n");
+        std::fs::write(root.join("a.txt"), &mine).unwrap();
+        std::fs::create_dir_all(root.join("new")).unwrap();
+        std::fs::write(root.join("new/n.txt"), "새 파일\n").unwrap();
+        g.apply_op(&Op::Discard { paths: vec!["a.txt".into(), "new/n.txt".into()], staged: false }).unwrap();
+        assert_eq!(read("a.txt"), base);
+        assert!(!root.join("new/n.txt").exists());
+        let e = trash.list().remove(0);
+        assert_eq!(e.kind, "discard");
+        assert_eq!(e.files.iter().map(|f| (f.path.as_str(), f.gone)).collect::<Vec<_>>(), [("a.txt", false), ("new/n.txt", true)]);
+        // diff는 버린 변경이 처음 고쳤을 때처럼 (원래 경로로)
+        let d = g.trash_diff(&e.id, 0, &crate::git::model::DiffOptions::default()).unwrap().text;
+        assert!(d.starts_with("diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ "), "{d}");
+        assert!(d.contains("\n-line 3\n+line 3 mine\n"), "{d}");
+        assert!(g.trash_diff(&e.id, 1, &Default::default()).unwrap().text.contains("+새 파일"));
+
+        // 버린 뒤 그대로면 그대로 되살린다 (지워진 폴더도 다시 만든다)
+        std::fs::remove_dir(root.join("new")).unwrap();
+        g.apply_op(&Op::TrashRestore { id: e.id.clone(), slots: vec![], force: false }).unwrap();
+        assert_eq!(read("a.txt"), mine);
+        assert_eq!(read("new/n.txt"), "새 파일\n");
+        assert!(trash.entry(&e.id).unwrap().files.iter().all(|f| f.restored.is_some()));
+
+        // 다시 버리고 다른 곳을 고친 뒤 되살리면: 버린 변경만 다시 넣는다
+        g.apply_op(&Op::Discard { paths: vec!["a.txt".into()], staged: false }).unwrap();
+        let e = trash.list().remove(0);
+        std::fs::write(root.join("a.txt"), base.replace("line 25\n", "line 25 later\n")).unwrap();
+        g.apply_op(&Op::TrashRestore { id: e.id.clone(), slots: vec![0], force: false }).unwrap();
+        assert_eq!(read("a.txt"), base.replace("line 3\n", "line 3 mine\n").replace("line 25\n", "line 25 later\n"));
+
+        // 같은 줄을 또 고쳤으면 겹친다 → 아무것도 바꾸지 않고 알린다. force면 덮어쓰고 지금 파일을 남긴다
+        g.apply_op(&Op::Discard { paths: vec!["a.txt".into()], staged: false }).unwrap();
+        let e = trash.list().remove(0);
+        let other = base.replace("line 3\n", "line 3 other\n");
+        std::fs::write(root.join("a.txt"), &other).unwrap();
+        let err = g.apply_op(&Op::TrashRestore { id: e.id.clone(), slots: vec![], force: false }).unwrap_err();
+        assert!(err.contains(REVIVE_CONFLICT), "{err}");
+        assert_eq!(read("a.txt"), other);
+        g.apply_op(&Op::TrashRestore { id: e.id.clone(), slots: vec![], force: true }).unwrap();
+        assert!(read("a.txt").contains("line 3 mine") && read("a.txt").contains("line 25 later"));
+        let revive = trash.list().remove(0);
+        assert_eq!(revive.kind, "revive");
+        let (b, _) = trash.slot_paths(&revive.id, 0).unwrap();
+        assert_eq!(std::fs::read_to_string(b).unwrap(), other, "덮어쓴 지금 파일도 남는다");
+
+        // 부분 버리기·이 버전으로 되돌리기도 남는다
+        std::fs::write(root.join("a.txt"), &mine).unwrap();
+        let header = g.run(&["diff"], QUICK).unwrap().lines().find(|l| l.starts_with("@@ ")).unwrap().to_string();
+        g.apply_op(&Op::Hunk { path: "a.txt".into(), header, action: HunkAction::Discard }).unwrap();
+        let e = trash.list().remove(0);
+        assert_eq!((e.kind.as_str(), e.detail.is_some()), ("hunk", true));
+        std::fs::write(root.join("a.txt"), &mine).unwrap();
+        g.apply_op(&Op::RestoreFile { path: "a.txt".into(), rev: "HEAD".into() }).unwrap();
+        assert_eq!(trash.list()[0].kind, "restore");
+        assert_eq!(read("a.txt"), base);
+        assert!(g.apply_op(&Op::TrashRestore { id: "1".into(), slots: vec![], force: false }).is_err(), "없는 항목");
     }
 
     /// 편집기 저장: 인코딩·BOM·줄 끝을 그대로, 다른 곳에서 바뀌었으면 막기, 경로 검사

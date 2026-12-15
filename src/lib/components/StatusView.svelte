@@ -109,8 +109,8 @@
 
   async function discardHunk(path: string, header: string) {
     const range = header.match(/^@@[^@]*@@/)?.[0] ?? header
-    const ok = await app.confirm('이 부분 버리기', `${path}에서 이 부분(${range})의 변경을 버립니다. 지금 파일 사본은 휴지통에 남습니다.`, { ok: '버리기', danger: true })
-    if (ok) await repo.run({ kind: 'hunk', path, header, action: 'discard' }, '헝크 버리기')
+    const ok = await app.confirm('이 부분 버리기', `${path}에서 이 부분(${range})의 변경을 버립니다. 버리기 전 파일은 "버린 변경"에 남아 언제든 되살릴 수 있습니다.`, { ok: '버리기', danger: true })
+    if (ok && (await repo.run({ kind: 'hunk', path, header, action: 'discard' }, '헝크 버리기')) !== null) act.keptToast(repo, '이 부분의 변경을 버렸습니다')
   }
 
   // 커밋 입력란

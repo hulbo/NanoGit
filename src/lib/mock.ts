@@ -18,6 +18,7 @@ import type {
   Settings,
   Status,
   TextBlob,
+  TrashEntry,
 } from './types'
 
 const SUBJECTS = [
@@ -320,6 +321,44 @@ export function mockExternalEdit(path: string, text: string) {
   emit({ root: 'C:/Project/sample-app', worktree: true, git: false })
 }
 
+/** 버린 변경 보관함 (미리보기 동안만). diff는 파일마다 미리 만들어 둔다 */
+let trashSeq = 0
+const trash: { entry: TrashEntry; diffs: string[] }[] = [
+  {
+    entry: {
+      id: String(Date.now() - 26 * 3600_000),
+      time: Date.now() - 26 * 3600_000,
+      kind: 'hunk',
+      detail: '-12,6 +12,9',
+      files: [{ slot: 0, path: 'src/lib/settings.ts', gone: false, binary: false, size: 1830, restored: null }],
+    },
+    diffs: [fakeDiff('src/lib/settings.ts', 4)],
+  },
+  {
+    entry: {
+      id: String(Date.now() - 3 * 3600_000),
+      time: Date.now() - 3 * 3600_000,
+      kind: 'discard',
+      detail: null,
+      files: [
+        { slot: 0, path: 'src/lib/format.ts', gone: false, binary: false, size: 2410, restored: null },
+        { slot: 1, path: 'docs/임시 메모.md', gone: true, binary: false, size: 96, restored: null },
+      ],
+    },
+    diffs: [fakeDiff('src/lib/format.ts', 6), fakeDiff('docs/임시 메모.md', 2, true)],
+  },
+]
+
+/** 조작이 버린 파일을 보관함에 남긴다 (실제 백엔드처럼 최근 것이 위로) */
+function keepTrash(kind: string, files: { path: string; gone: boolean }[], detail: string | null = null) {
+  if (!files.length) return
+  const time = Date.now()
+  trash.push({
+    entry: { id: `${time}-${++trashSeq}`, time, kind, detail, files: files.map((f, slot) => ({ slot, path: f.path, gone: f.gone, binary: false, size: 1200, restored: null })) },
+    diffs: files.map((f, i) => fakeDiff(f.path, 3 + i, f.gone)),
+  })
+}
+
 /** 미리보기용 조작: 스테이지·커밋·push는 화면에 반영하고, 나머지는 흉내만 낸다 */
 function mockOp(op: GitOp): string {
   const take = (list: typeof work.staged, paths: string[]) => {
@@ -334,10 +373,32 @@ function mockOp(op: GitOp): string {
     case 'unstage':
       work.unstaged.push(...take(work.staged, op.paths).map((f) => ({ ...f, status: f.status === 'A' ? '?' : f.status })))
       return ''
-    case 'discard':
-      take(work.unstaged, op.paths)
-      if (op.staged) take(work.staged, op.paths)
+    case 'discard': {
+      const gone = take(work.unstaged, op.paths)
+      if (op.staged) gone.push(...take(work.staged, op.paths))
+      keepTrash(
+        op.staged ? 'discardStaged' : 'discard',
+        gone.map((f) => ({ path: f.path, gone: f.status === '?' || f.status === 'A' })),
+      )
       return ''
+    }
+    case 'hunk':
+      if (op.action === 'discard') keepTrash('hunk', [{ path: op.path, gone: false }], op.header.replace(/^@@ | @@.*$/g, ''))
+      return ''
+    case 'restoreFile':
+      keepTrash('restore', [{ path: op.path, gone: false }], op.rev)
+      return ''
+    case 'trashRestore': {
+      const t = trash.find((x) => x.entry.id === op.id)
+      if (!t) throw new Error('버린 변경을 찾지 못했습니다 (지워졌을 수 있습니다)')
+      const files = t.entry.files.filter((f) => !op.slots.length || op.slots.includes(f.slot))
+      for (const f of files) {
+        f.restored = Date.now()
+        if (!work.unstaged.some((w) => w.path === f.path)) work.unstaged.push({ path: f.path, oldPath: null, status: f.gone ? '?' : 'M' })
+        workMtimes[f.path] = Date.now()
+      }
+      return ''
+    }
     case 'commit':
       if (!work.staged.length && !op.amend) throw new Error('nothing to commit, working tree clean')
       work.staged = []
@@ -351,6 +412,7 @@ function mockOp(op: GitOp): string {
       return 'Already up to date.'
     case 'saveFile': {
       if (op.version !== null && versionOf(textOf(op.path)) !== op.version) throw new Error(`다른 곳에서 파일이 바뀌었습니다: ${op.path}`)
+      if (op.backup) keepTrash('save', [{ path: op.path, gone: false }])
       edited.set(op.path, op.text)
       if (!work.unstaged.some((f) => f.path === op.path) && !work.staged.some((f) => f.path === op.path)) work.unstaged.push({ path: op.path, oldPath: null, status: 'M' })
       workMtimes[op.path] = Date.now()
@@ -637,6 +699,16 @@ export function createMockBackend(): Backend {
         for (const l of listeners) l({ root, worktree: true, git: true })
       }, 50)
       return out
+    },
+    trashList: () => delay([...trash].sort((a, b) => b.entry.time - a.entry.time).map((t) => structuredClone(t.entry))),
+    async trashDiff(_root, id, slot) {
+      const t = trash.find((x) => x.entry.id === id)
+      if (!t) throw new Error('버린 변경을 찾지 못했습니다 (지워졌을 수 있습니다)')
+      return delay(blob(t.diffs[slot] ?? ''))
+    },
+    async trashRemove(_root, id) {
+      for (let i = trash.length - 1; i >= 0; i--) if (id === null || trash[i].entry.id === id) trash.splice(i, 1)
+      await delay(null)
     },
     watch: () => delay([]),
     async onChanged(cb) {

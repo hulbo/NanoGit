@@ -9,6 +9,7 @@ pub mod ops;
 pub mod parse;
 pub mod query;
 pub mod reflog;
+pub mod trash;
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -179,17 +180,30 @@ pub struct Git {
     pub loc: RepoLocation,
     /// 조작용: 편집기를 띄우지 않는다
     write: bool,
+    /// 버린 변경 보관함을 담는 폴더 (`<데이터>/trash`). 파일을 버리거나 덮어쓰는 조작에 필요하다
+    trash: Option<PathBuf>,
 }
 
 impl Git {
     pub fn open(path: &Path) -> Result<Self, String> {
         let loc = find_repo(path).ok_or_else(|| format!("git 저장소가 아닙니다: {}", display(path)))?;
-        Ok(Git { exe: find_git()?, loc, write: false })
+        Ok(Git { exe: find_git()?, loc, write: false, trash: None })
     }
 
     /// 저장소를 바꾸는 조작용으로 연다 (`ops`)
     pub fn open_write(path: &Path) -> Result<Self, String> {
         Ok(Git { write: true, ..Self::open(path)? })
+    }
+
+    /// 버린 변경 보관함을 쓴다 (`base`는 `<데이터>/trash`)
+    pub fn with_trash(self, base: PathBuf) -> Self {
+        Git { trash: Some(base), ..self }
+    }
+
+    /// 이 저장소의 버린 변경 보관함
+    pub fn trash(&self) -> Result<trash::Trash, String> {
+        let base = self.trash.as_ref().ok_or("버린 변경 보관함 위치를 모릅니다")?;
+        Ok(trash::Trash::new(base, self.root()))
     }
 
     pub fn root(&self) -> &Path {

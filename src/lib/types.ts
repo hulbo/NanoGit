@@ -297,8 +297,37 @@ export type GitOp =
   | { kind: 'continue' }
   | { kind: 'restoreFile'; path: string; rev: string }
   | { kind: 'ignore'; pattern: string }
+  /** 버린 변경 되살리기 (slots가 비면 모두). 버린 뒤에 바뀐 곳과 겹치면 막고(REVIVE_CONFLICT), force면 덮어쓴다 */
+  | { kind: 'trashRestore'; id: string; slots: number[]; force: boolean }
   /** 탐색의 편집기에서 저장. version이 디스크와 다르면 막는다(null = 덮어쓰기). 저장한 내용의 판을 돌려준다 */
   | { kind: 'saveFile'; path: string; text: string; encoding: string; bom: boolean; crlf: boolean; version: string | null; backup: boolean }
+
+/** 버린 변경 보관함의 항목 하나 (src-tauri의 git/trash.rs) */
+export interface TrashEntry {
+  id: string
+  /** 남긴 시각 (unix ms) */
+  time: number
+  /** discard, discardStaged, hunk, restore, save, revive */
+  kind: string
+  /** 되돌린 버전(restore), 헝크 범위(hunk) */
+  detail: string | null
+  files: TrashFile[]
+}
+
+export interface TrashFile {
+  slot: number
+  path: string
+  /** 버린 뒤 파일이 없어졌다 (새 파일 지우기) */
+  gone: boolean
+  binary: boolean
+  /** 버리기 전 크기 */
+  size: number
+  /** 되살린 시각 (unix ms) */
+  restored: number | null
+}
+
+/** 되살리려는데 버린 뒤에 바뀐 곳과 겹칠 때의 글 (ops.rs의 REVIVE_CONFLICT) */
+export const REVIVE_CONFLICT = '버린 뒤에 바뀐 곳과 겹칩니다'
 
 /** 트레이 메뉴에서 고른 동작 (updateNow: 떠 있을 때 "NanoGit 업데이트" 바로가기를 누름) */
 export type TrayAction = { kind: 'openRepo'; root: string } | { kind: 'toggleNotify' } | { kind: 'fetchAll' } | { kind: 'updateNow' }

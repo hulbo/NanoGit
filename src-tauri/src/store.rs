@@ -101,6 +101,16 @@ impl Store {
         dirs::config_dir().unwrap_or_else(std::env::temp_dir).join(name)
     }
 
+    /// 버린 변경 보관함 폴더: NANOGIT_HOME\trash, 아니면 %LOCALAPPDATA%\<앱 이름>\trash
+    /// (크기가 커질 수 있어 로밍되는 %APPDATA%에 두지 않는다)
+    pub fn trash_dir(app_name: &str) -> PathBuf {
+        if let Some(home) = std::env::var_os("NANOGIT_HOME").filter(|h| !h.is_empty()) {
+            return PathBuf::from(home).join("trash");
+        }
+        let name = if app_name.trim().is_empty() { "NanoGit" } else { app_name.trim() };
+        dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join(name).join("trash")
+    }
+
     /// 설정 폴더를 따로 쓰는 실행인지 (개발·시험용. 단일 인스턴스 검사를 건너뛴다)
     pub fn uses_custom_dir() -> bool {
         std::env::var_os("NANOGIT_HOME").is_some_and(|h| !h.is_empty())

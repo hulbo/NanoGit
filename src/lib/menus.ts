@@ -23,7 +23,7 @@ function workItems(repo: Repo, w: NonNullable<FileRef['work']>): MenuEntry[] {
   if (w.group === 'staged') items.push({ label: '언스테이지', icon: 'minus', action: () => act.unstage(repo, [f]) })
   else items.push({ label: w.group === 'conflicted' ? '해결됨으로 표시 (스테이지)' : '스테이지', icon: 'plus', action: () => act.stage(repo, [f]) })
   items.push({
-    label: w.group === 'unstaged' ? (f.status === '?' ? '파일 지우기 (휴지통)' : '변경 버리기') : '마지막 커밋으로 되돌리기',
+    label: w.group === 'unstaged' ? (f.status === '?' ? '파일 지우기' : '변경 버리기') : '마지막 커밋으로 되돌리기',
     icon: 'trash',
     danger: true,
     action: () => act.discard(repo, [f], w.group !== 'unstaged'),

@@ -14,6 +14,7 @@ import Icon from './lib/components/Icon.svelte'
   import SettingsDialog from './lib/components/SettingsDialog.svelte'
   import Sidebar from './lib/components/Sidebar.svelte'
   import StatusView from './lib/components/StatusView.svelte'
+  import TrashView from './lib/components/TrashView.svelte'
   import Toasts from './lib/components/Toasts.svelte'
   import Toolbar from './lib/components/Toolbar.svelte'
   import VersionBadge from './lib/components/VersionBadge.svelte'
@@ -91,7 +92,7 @@ import Icon from './lib/components/Icon.svelte'
       return
     }
     if (!r) return
-    const views: Record<string, View> = { '1': 'status', '2': 'history', '3': 'activity', '4': 'outgoing', '5': 'files' }
+    const views: Record<string, View> = { '1': 'status', '2': 'history', '3': 'activity', '4': 'outgoing', '5': 'files', '6': 'trash' }
     if (views[e.key]) {
       e.preventDefault()
       r.setView(views[e.key])
@@ -165,6 +166,8 @@ import Icon from './lib/components/Icon.svelte'
               <OutgoingView {repo} />
             {:else if repo.view === 'files'}
               <ExploreView {repo} />
+            {:else if repo.view === 'trash'}
+              <TrashView {repo} />
             {:else if repo.view === 'fileHistory'}
               <FileHistoryView {repo} />
             {/if}
