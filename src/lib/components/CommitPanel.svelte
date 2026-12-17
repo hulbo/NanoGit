@@ -2,7 +2,7 @@
   // 커밋 정보 + 바뀐 파일 + diff (히스토리·활동 화면 아래쪽)
   import { errorMessage } from '../api'
   import { dateTime, initial, nameHue, short } from '../format'
-  import { fileMenu } from '../menus'
+  import { fileMenu, tagMenu } from '../menus'
   import { app, type Repo } from '../state.svelte'
   import type { CommitDetail, FileChange, TextBlob } from '../types'
   import DiffView from './DiffView.svelte'
@@ -75,6 +75,13 @@
     }
   }
 
+  /** 이 커밋에 붙은 태그 (태그의 sha는 커밋으로 풀어 둔 값) */
+  const tags = $derived(detail ? (repo.refs?.tags ?? []).filter((t) => t.sha === detail!.sha).sort((a, b) => a.name.localeCompare(b.name)) : [])
+
+  function tagContext(e: MouseEvent, name: string) {
+    app.openMenu(e, [...tagMenu(repo, name), { label: '태그 이름 복사', icon: 'copy', action: () => app.copy(name, '태그 이름') }])
+  }
+
   const body = $derived(detail ? detail.message.split('\n').slice(1).join('\n').trim() : '')
   const subject = $derived(detail ? detail.message.split('\n')[0] : '')
 </script>
@@ -101,6 +108,16 @@
             <div class="kv">
               <span class="k">커밋</span>
               <button class="link mono" title="해시 복사" onclick={() => app.copy(detail!.sha, '해시')}>{detail.sha}</button>
+              {#if tags.length}
+                <span class="k">태그</span>
+                <span class="tags">
+                  {#each tags as t (t.name)}
+                    <button class="ref tag" title="태그 {t.name} · 누르면 이름 복사, 우클릭하면 메뉴" onclick={() => app.copy(t.name, '태그 이름')} oncontextmenu={(e) => tagContext(e, t.name)}>
+                      ◆ {t.name}
+                    </button>
+                  {/each}
+                </span>
+              {/if}
               <span class="k">부모</span>
               <span>
                 {#each detail.parents as p (p)}
@@ -221,6 +238,19 @@
   }
   .link:hover {
     text-decoration: underline;
+  }
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px 4px;
+  }
+  .tags .ref {
+    border: 0;
+    cursor: pointer;
+    user-select: text;
+  }
+  .tags .ref:hover {
+    filter: brightness(1.15);
   }
   .br {
     display: inline-block;
