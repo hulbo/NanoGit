@@ -1,16 +1,17 @@
 // 탐색(트리 + 편집기)의 저장소별 상태. 편집 내용·되돌리기 기록(EditorState)은 화면을 떠나도 남는다.
 // 저장은 git_op의 saveFile: 편집하는 동안 다른 곳(AI 등)에서 파일이 바뀌었으면 덮어쓰지 않고 묻는다.
-// 감시가 작업 트리 변화를 알리면 디스크와 맞춘다: 고치지 않은 탭은 다시 읽고, 고친 탭은 충돌로 표시한다
+// 감시가 작업 트리 변화를 알리면 디스크와 맞춘다: 고치지 않은 탭은 다시 읽고, 고친 탭은 충돌로 표시한다.
+// 바뀐 파일은 마지막 커밋(HEAD)의 내용과 비교해 편집기 안에 바뀐 곳을 보인다 (설정 exploreChanges)
 import { EditorState, type StateEffect, type Text, type TransactionSpec } from '@codemirror/state'
 import type { EditorView, ViewUpdate } from '@codemirror/view'
 import { SvelteSet } from 'svelte/reactivity'
 import { errorMessage } from './api'
-import { createState, detectIndent, langSlot, languageFor, readOnlySlot } from './cm'
+import { changesAt, changesSlot, changesView, createState, detectIndent, firstChange, gotoChange, langSlot, languageFor, readOnlySlot } from './cm'
 import { basename } from './format'
 import type { Repo } from './state.svelte'
 import { app } from './state.svelte'
 import { ancestors, minimalChange } from './tree'
-import type { EditFile } from './types'
+import type { EditFile, Status } from './types'
 
 export interface EditorTab {
   path: string
@@ -36,6 +37,8 @@ export interface EditorTab {
   saving: boolean
   /** 다른 곳에서 바뀐 내용을 마지막으로 다시 읽은 시각 */
   reloaded: number
+  /** 마지막 커밋과 다른 곳 수와 커서가 있는 곳(1부터, 없으면 0). 비교하지 않으면 null */
+  changes: { count: number; at: number } | null
 }
 
 /** 백엔드(ops.rs의 SAVE_CONFLICT)가 알리는 글 */
@@ -84,6 +87,10 @@ export class Editors {
   private used = new Map<string, number>()
   /** 탭마다 읽기·저장할 때 올라가는 번호: 그 사이에 읽은 디스크 내용은 버린다 */
   private epoch = new Map<string, number>()
+  /** 탭마다 비교하는 마지막 커밋의 판 (HEAD와 경로, 비교하지 않으면 '') */
+  private baseKey = new Map<string, string>()
+  /** 방금 연 탭: 처음 비교할 때 첫 바뀐 곳으로 간다 */
+  private fresh = new Set<string>()
   private seq = 0
   private checking = false
   private again = false
@@ -173,7 +180,9 @@ export class Editors {
       missing: false,
       saving: false,
       reloaded: 0,
+      changes: null,
     })
+    if (!line) this.fresh.add(path)
     this.trim()
     await this.load(path)
   }
@@ -195,6 +204,9 @@ export class Editors {
         this.states.set(path, st)
         this.saved.set(path, st.doc)
         this.backedUp.delete(path)
+        // 새 상태에는 비교가 없다: 다시 붙인다
+        this.baseKey.delete(path)
+        x.changes = null
         if (this.viewPath === path) this.viewPath = null
         this.stateSeq++
         void languageFor(path).then((ext) => this.apply(path, { effects: langSlot.reconfigure(ext) }))
@@ -221,6 +233,7 @@ export class Editors {
   /** 편집기에서 바뀐 것 (CodeMirror updateListener) */
   private onUpdate(path: string, u: ViewUpdate) {
     this.states.set(path, u.state)
+    this.noteChanges(path, u.state)
     if (u.docChanged) {
       const t = this.tab(path)
       const saved = this.saved.get(path)
@@ -247,9 +260,56 @@ export class Editors {
     if (!st) return
     const next = st.update(spec).state
     this.states.set(path, next)
+    this.noteChanges(path, next)
     const t = this.tab(path)
     const saved = this.saved.get(path)
     if (t && saved) t.dirty = !next.doc.eq(saved)
+  }
+
+  private noteChanges(path: string, state: EditorState) {
+    const t = this.tab(path)
+    if (!t) return
+    const c = changesAt(state)
+    if (c?.count !== t.changes?.count || c?.at !== t.changes?.at) t.changes = c
+  }
+
+  /**
+   * 지금 탭이 바뀐 파일이면 마지막 커밋(HEAD)의 내용을 읽어 편집기 안에 바뀐 곳을 보인다.
+   * 상태가 바뀔 때마다 부르지만 HEAD와 파일이 그대로면 다시 읽지 않는다 (편집하면 편집기가 바로 다시 비교한다)
+   */
+  async syncChanges(status: Status | null, on: boolean) {
+    const t = this.current
+    if (!t || t.loading || t.binary || t.error || !this.states.has(t.path)) return
+    const path = t.path
+    const entries = status ? [...status.conflicted, ...status.unstaged, ...status.staged].filter((f) => f.path === path) : []
+    // 새 파일(추적 안 함·새로 추가)은 마지막 커밋에 없어 비교하지 않는다. 이름을 바꿨으면 예전 이름으로
+    const isNew = entries.some((f) => f.status === '?' || f.status === 'A')
+    const basePath = entries.length && !isNew ? (entries.find((f) => f.oldPath)?.oldPath ?? path) : null
+    const key = on && basePath && status?.head && !t.tooLarge ? `${status.head}\0${basePath}` : ''
+    if (this.baseKey.get(path) === key) return
+    this.baseKey.set(path, key)
+    let text: string | null = null
+    if (key) {
+      try {
+        const b = await app.backend.fileContent(this.repo.root, basePath!, 'HEAD')
+        if (!b.binary && !b.truncated) text = b.text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+      } catch {
+        // 마지막 커밋에 없는 파일: 비교하지 않는다
+      }
+      if (this.baseKey.get(path) !== key || !this.states.has(path)) return
+    }
+    this.apply(path, { effects: changesSlot.reconfigure(text == null ? [] : changesView(text)) })
+    // 방금 연 파일은 첫 바뀐 곳을 보인다 (다른 줄로 가지 않았고 커서가 그대로일 때)
+    const first = this.fresh.delete(path)
+    if (first && text != null && this.view && this.viewPath === path && this.view.state.selection.main.head === 0) firstChange(this.view)
+  }
+
+  /** 다음·이전 바뀐 곳으로 (F7·Shift+F7) */
+  nextChange(dir: 1 | -1) {
+    const v = this.view
+    if (!v || !this.active || this.viewPath !== this.active) return
+    gotoChange(v, dir)
+    v.focus()
   }
 
   /** 저장 (Ctrl+S). force면 디스크가 바뀌었어도 덮어쓴다 (디스크 내용은 버린 변경에) */
@@ -404,6 +464,8 @@ export class Editors {
     this.backedUp.delete(path)
     this.used.delete(path)
     this.epoch.delete(path)
+    this.baseKey.delete(path)
+    this.fresh.delete(path)
     if (this.preview === path) this.preview = null
     if (this.viewPath === path) this.viewPath = null
   }

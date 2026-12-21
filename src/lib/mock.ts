@@ -246,6 +246,7 @@ let settings: Settings = {
   pullMode: 'merge',
   commitPush: false,
   autoUpdate: true,
+  exploreChanges: true,
 }
 
 const t0 = Date.now()
@@ -300,6 +301,22 @@ const sampleStatus = (root: string): Status => ({
   conflicted: [],
   truncated: false,
 })
+
+/** 마지막 커밋의 내용: 바뀐 파일은 지금 내용과 몇 곳 다르게 (탐색의 편집기에서 바뀐 곳 표시 확인용) */
+const headText = (path: string) => {
+  const lines = sampleLines(path)
+  const changed = path.includes('OrderController') || [...work.staged, ...work.unstaged].some((f) => f.path === path && f.status !== '?')
+  if (!changed || lines.length < 12) return lines.join('\n') + '\n'
+  const old = [...lines]
+  // 지금 파일에서 더한 줄 (커밋에는 없다)
+  old.splice(8, 3)
+  // 바뀐 줄
+  old[6] = /true/.test(old[6]) ? old[6].replace('true', 'false') : /\d+/.test(old[6]) ? old[6].replace(/\d+/, (n) => String(Number(n) * 2)) : `${old[6]} // 예전`
+  // 지금 파일에서 지운 줄 (커밋에만 있다)
+  const gone = path.endsWith('.java') ? 'import java.util.ArrayList;' : path.endsWith('.xml') ? '  <!-- 예전 주문 조회 -->' : path.endsWith('.yml') ? '# 예전 설정' : `import { debounce } from './util'`
+  old.splice(2, 0, gone)
+  return old.join('\n') + '\n'
+}
 
 /** 탐색의 편집기에서 저장한 내용 (미리보기 동안만) */
 const edited = new Map<string, string>()
@@ -662,7 +679,7 @@ export function createMockBackend(): Backend {
     activity: (root) => delay(root.includes('api') ? apiActivity() : [...live, ...activity()]),
     fileHistory: (_root, path, _follow, skip, limit) => delay(fileHistory(path).slice(skip, skip + limit)),
     blame: (_root, path) => delay(blame(path)),
-    fileContent: (_root, path, rev) => delay(blob(rev ? sampleLines(path).join('\n') + '\n' : textOf(path))),
+    fileContent: (_root, path, rev) => delay(blob(rev === 'HEAD' ? headText(path) : rev ? sampleLines(path).join('\n') + '\n' : textOf(path))),
     editRead: (_root, path) => {
       const text = textOf(path)
       // 자바 파일은 CRLF로 흉내 낸다 (상태 줄에 보이게)

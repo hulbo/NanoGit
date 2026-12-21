@@ -263,6 +263,8 @@ export interface Settings {
   commitPush: boolean
   /** 켤 때와 몇 시간마다 새 버전 확인 */
   autoUpdate: boolean
+  /** 탐색의 편집기에서 마지막 커밋과 다른 곳 표시 */
+  exploreChanges: boolean
 }
 
 export type HunkAction = 'stage' | 'unstage' | 'discard'

@@ -4,6 +4,7 @@ import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } 
 import { copyLineDown, defaultKeymap, deleteLine, history, historyKeymap, indentWithTab, moveLineDown, moveLineUp, redo, toggleBlockComment, toggleComment } from '@codemirror/commands'
 import { bracketMatching, foldGutter, foldKeymap, HighlightStyle, indentOnInput, indentUnit, LanguageDescription, syntaxHighlighting } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
+import { getChunks, unifiedMergeView } from '@codemirror/merge'
 import { gotoLine, highlightSelectionMatches, openSearchPanel, search, searchKeymap, selectNextOccurrence } from '@codemirror/search'
 import { Compartment, EditorState, Prec, type Extension } from '@codemirror/state'
 import {
@@ -25,6 +26,8 @@ import { tags as t } from '@lezer/highlight'
 export const langSlot = new Compartment()
 /** 읽기 전용 (감시 전용 모드, 너무 큰 파일) */
 export const readOnlySlot = new Compartment()
+/** 마지막 커밋과 다른 곳 표시 (바뀐 파일만) */
+export const changesSlot = new Compartment()
 
 const style = HighlightStyle.define([
   { tag: [t.keyword, t.modifier, t.controlKeyword, t.operatorKeyword, t.definitionKeyword, t.moduleKeyword, t.self, t.bool, t.null], color: 'var(--hl-keyword)' },
@@ -134,6 +137,55 @@ const replaceKey = EditorView.domEventHandlers({
   },
 })
 
+/** 바뀐 곳 색: 앱의 diff 색으로. 기본 테마보다 앞서도록 .cm-merge-b를 붙여 더 좁게 고른다 */
+const changesTheme = EditorView.theme({
+  '&.cm-merge-b .cm-changedLine': { backgroundColor: 'var(--diff-add-bg)' },
+  '&.cm-merge-b .cm-changedLine .cm-changedText': { background: 'var(--diff-add-mark)', borderRadius: '2px' },
+  '&.cm-merge-b .cm-deletedChunk': { backgroundColor: 'var(--diff-del-bg)', paddingLeft: '4px' },
+  '&.cm-merge-b .cm-deletedChunk .cm-deletedText': { background: 'var(--diff-del-mark)', borderRadius: '2px' },
+  '&.cm-merge-b .cm-changeGutter': { width: '3px', paddingLeft: '2px' },
+  '&.cm-merge-b .cm-changeGutter .cm-changedLineGutter': { background: 'var(--st-added)' },
+  '&.cm-merge-b .cm-changeGutter .cm-deletedLineGutter': { background: 'var(--st-deleted)' },
+})
+
+/** 마지막 커밋의 내용(original)과 비교해 바뀐 줄은 초록, 지운 줄은 그 자리에 빨갛게 보인다 (편집하면 바로 다시 비교) */
+export function changesView(original: string): Extension {
+  return [unifiedMergeView({ original, mergeControls: false, diffConfig: { scanLimit: 5000, timeout: 400 } }), changesTheme]
+}
+
+/** 바뀐 곳 (마지막 커밋과 다른 곳)과 커서가 몇 번째 곳에 있는지. 비교하지 않으면 null */
+export function changesAt(state: EditorState): { count: number; at: number } | null {
+  const chunks = getChunks(state)?.chunks
+  if (!chunks) return null
+  const head = state.selection.main.head
+  return { count: chunks.length, at: chunks.findIndex((c) => c.fromB <= head && head <= c.endB) + 1 }
+}
+
+/** 다음·이전 바뀐 곳으로 (끝에서는 처음으로 돌아간다). 그곳을 가운데에 보인다 */
+export function gotoChange(view: EditorView, dir: 1 | -1): boolean {
+  const chunks = getChunks(view.state)?.chunks
+  if (!chunks?.length) return false
+  const head = view.state.selection.main.head
+  const inside = (c: (typeof chunks)[number]) => c.fromB <= head && head <= c.endB
+  const next = dir > 0 ? (chunks.find((c) => c.fromB > head) ?? chunks[0]) : (chunks.findLast((c) => c.fromB < head && !inside(c)) ?? chunks[chunks.length - 1])
+  view.dispatch({ selection: { anchor: next.fromB }, effects: EditorView.scrollIntoView(next.fromB, { y: 'center' }), userEvent: 'select.byChunk' })
+  return true
+}
+
+/** 첫 바뀐 곳을 가운데에 (파일을 처음 열 때) */
+export function firstChange(view: EditorView) {
+  const c = getChunks(view.state)?.chunks[0]
+  if (c) view.dispatch({ selection: { anchor: c.fromB }, effects: EditorView.scrollIntoView(c.fromB, { y: 'center' }) })
+}
+
+/** F7·Shift+F7, Ctrl+Alt+Shift+↓↑: 다음·이전 바뀐 곳 (IntelliJ) */
+const changeKeys = keymap.of([
+  { key: 'F7', run: (v) => gotoChange(v, 1), preventDefault: true },
+  { key: 'Shift-F7', run: (v) => gotoChange(v, -1), preventDefault: true },
+  { key: 'Mod-Alt-Shift-ArrowDown', run: (v) => gotoChange(v, 1), preventDefault: true },
+  { key: 'Mod-Alt-Shift-ArrowUp', run: (v) => gotoChange(v, -1), preventDefault: true },
+])
+
 const base: Extension = [
   lineNumbers(),
   highlightActiveLineGutter(),
@@ -156,6 +208,7 @@ const base: Extension = [
   EditorState.tabSize.of(4),
   Prec.high(ideaKeys),
   Prec.high(replaceKey),
+  Prec.high(changeKeys),
   keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, indentWithTab]),
   theme,
   phrases,
@@ -176,6 +229,7 @@ export function createState(doc: string, hooks: EditorHooks, opts: { readOnly: b
       indentUnit.of(opts.indent),
       readOnlySlot.of(EditorState.readOnly.of(opts.readOnly)),
       langSlot.of([]),
+      changesSlot.of([]),
       Prec.highest(keymap.of([{ key: 'Mod-s', run: () => (hooks.save(), true), preventDefault: true }])),
       EditorView.updateListener.of(hooks.update),
     ],

@@ -47,6 +47,7 @@ export const DEFAULT_SETTINGS: Settings = {
   pullMode: 'merge',
   commitPush: false,
   autoUpdate: true,
+  exploreChanges: true,
 }
 
 /** 파일 이력 화면을 여는 요청 */

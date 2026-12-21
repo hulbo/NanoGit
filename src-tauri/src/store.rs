@@ -55,6 +55,8 @@ pub struct Settings {
     pub commit_push: bool,
     /// 켤 때와 몇 시간마다 새 버전을 확인한다
     pub auto_update: bool,
+    /// 탐색의 편집기에서 마지막 커밋과 다른 곳을 표시한다
+    pub explore_changes: bool,
 }
 
 impl Default for Settings {
@@ -83,6 +85,7 @@ impl Default for Settings {
             pull_mode: "merge".into(),
             commit_push: false,
             auto_update: true,
+            explore_changes: true,
         }
     }
 }
@@ -176,6 +179,7 @@ mod tests {
         assert!(s.close_to_tray && !s.start_with_windows);
         // 업데이트 확인 설정이 없던 파일도 켜짐으로
         assert!(s.auto_update);
+        assert!(s.explore_changes);
 
         // 깨진 파일
         std::fs::write(store.dir().join("settings.json"), "{").unwrap();

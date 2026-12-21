@@ -1,7 +1,8 @@
 <script lang="ts">
   // 탐색 (IntelliJ의 프로젝트 창 + 편집기): 왼쪽은 저장소 파일 트리, 오른쪽은 편집기 탭.
   // 트리에서 한 번 누르면 미리보기 탭, 두 번 누르거나 Enter면 고정 탭으로 열고 편집기로 간다.
-  // 파일 이름 색은 git 상태 (수정·추가·새 파일·충돌), 바뀐 파일을 담은 폴더도 색을 입힌다
+  // 파일 이름 색은 git 상태 (수정·추가·새 파일·충돌), 바뀐 파일을 담은 폴더도 색을 입힌다.
+  // 바뀐 파일은 편집기 안에서 마지막 커밋과 다른 곳을 보인다 (초록 줄: 바뀌거나 더한 줄, 빨간 칸: 지운 줄)
   import { untrack } from 'svelte'
   import { basename, dateTime, dirname, statusName } from '../format'
   import { searchFiles } from '../fuzzy'
@@ -58,6 +59,25 @@
 
   const tab = $derived(ed.current)
   const readOnly = $derived(!app.canWrite || !!tab?.tooLarge)
+  const tabSt = $derived(tab ? changes.get(tab.path) : undefined)
+
+  // 지금 탭이 바뀐 파일이면 마지막 커밋과 비교해 편집기에 바뀐 곳을 보인다 (상태·HEAD·탭이 바뀔 때)
+  $effect(() => {
+    const s = repo.status
+    const on = app.settings.exploreChanges
+    void ed.active
+    void ed.stateSeq
+    void tab?.loading
+    const e = ed
+    untrack(() => void e.syncChanges(s, on))
+  })
+
+  function toggleChanges() {
+    app.settings.exploreChanges = !app.settings.exploreChanges
+    void app.persist()
+  }
+
+  const changeText = (c: { count: number; at: number }) => (!c.count ? '내용 같음' : c.at ? `변경 ${c.at}/${c.count}` : `변경 ${c.count}곳`)
 
   const tone = (s: string | undefined) => (!s ? '' : s === '?' ? 'new' : s === 'A' ? 'add' : s === 'D' ? 'del' : s === 'U' ? 'conflict' : s === 'R' || s === 'C' ? 'ren' : 'mod')
 
@@ -376,8 +396,18 @@
       {#if tab}
         <div class="pane-head">
           <span class="path mono" title={tab.path}>
-            {#if dirname(tab.path)}<span class="muted">{dirname(tab.path)}/</span>{/if}<b class={tone(changes.get(tab.path))}>{basename(tab.path)}</b>
+            {#if dirname(tab.path)}<span class="muted dir">{dirname(tab.path)}/</span>{/if}<b class={tone(tabSt)}>{basename(tab.path)}</b>
           </span>
+          {#if tabSt === '?' || tabSt === 'A'}
+            <span class="chg new" title="마지막 커밋에 없는 새 파일이라 모든 줄이 새로 생긴 것입니다">새 파일</span>
+          {:else if tabSt && tabSt !== 'D' && !tab.binary && !tab.tooLarge}
+            {#if app.settings.exploreChanges && tab.changes}
+              <span class="chg" title="마지막 커밋과 다른 곳. 초록 줄은 바뀌거나 더한 줄, 빨간 칸은 지운 줄입니다{tab.changes.count ? '' : ' (줄 끝·권한만 바뀌었거나 편집기에서 되돌렸습니다)'}">{changeText(tab.changes)}</span>
+              <button class="ghost icon-only" title="이전 변경 (Shift+F7)" disabled={!tab.changes.count} onclick={() => ed.nextChange(-1)}><Icon name="chevron-up" size={14} /></button>
+              <button class="ghost icon-only" title="다음 변경 (F7)" disabled={!tab.changes.count} onclick={() => ed.nextChange(1)}><Icon name="chevron-down" size={14} /></button>
+            {/if}
+            <button class="ghost" class:on={app.settings.exploreChanges} title="편집기 안에 마지막 커밋과 다른 곳 표시 (켜고 끄기)" onclick={toggleChanges}><Icon name="compare" size={14} />변경 표시</button>
+          {/if}
           <span class="grow"></span>
           {#if app.canWrite && !tab.binary && !tab.tooLarge}
             <button class="ghost" title="저장 (Ctrl+S)" disabled={(!tab.dirty && !tab.conflict && !tab.missing) || tab.saving || tab.loading} onclick={() => ed.save(tab.path)}>
@@ -429,6 +459,8 @@
               <dd>찾기 · 바꾸기</dd>
               <dt>Ctrl+G</dt>
               <dd>줄로 이동</dd>
+              <dt>F7 · Shift+F7</dt>
+              <dd>다음 · 이전 변경 (마지막 커밋과 다른 곳)</dd>
               <dt>Ctrl+D · Ctrl+Y</dt>
               <dd>줄 복제 · 줄 지우기</dd>
               <dt>Ctrl+/</dt>
@@ -638,12 +670,34 @@
     background: var(--hover);
     color: var(--text);
   }
+  .chg {
+    flex: none;
+    padding: 1px 7px;
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--st-modified) 18%, transparent);
+    color: var(--st-modified);
+    font-size: 11.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .chg.new {
+    background: color-mix(in srgb, var(--st-untracked) 18%, transparent);
+    color: var(--st-untracked);
+  }
+  /* 좁으면 폴더 쪽부터 줄인다 (파일 이름은 그대로) */
   .path {
+    display: flex;
+    min-width: 0;
+    white-space: nowrap;
+    font-size: 12px;
+  }
+  .path .dir {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 12px;
+  }
+  .path b {
+    flex: none;
   }
   .banner {
     display: flex;
